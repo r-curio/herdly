@@ -423,10 +423,21 @@ final class ClaudeSetupModel: ObservableObject {
     private let applicationSupport: URL
     private let defaultRoot: URL
     private var alternatePaths: [String]
+    private let bundledHelper: URL
+    private let validateHelper: @Sendable (URL) -> Bool
+    private let detectCapabilities: @Sendable () -> ClaudeCapabilities
     private var refreshToken = 0
     private var restartRecheck = RestartRecheckGate()
 
-    init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    /// `bundledHelper`, `validateHelper` and `detectCapabilities` let tests run Configure against a
+    /// temporary folder.
+    init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
+         bundledHelper: URL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/HerdlyHook"),
+         validateHelper: @escaping @Sendable (URL) -> Bool = { CodexSetupDetection.validateHelper($0) },
+         detectCapabilities: @escaping @Sendable () -> ClaudeCapabilities = { ClaudeSetupDetection.capabilities() }) {
+        self.bundledHelper = bundledHelper
+        self.validateHelper = validateHelper
+        self.detectCapabilities = detectCapabilities
         defaultRoot = home.appendingPathComponent(".claude", isDirectory: true)
         applicationSupport = home.appendingPathComponent("Library/Application Support/Herdly", isDirectory: true)
         alternatePaths = UserDefaults.standard.stringArray(forKey: "claudeConfigRoots") ?? []
@@ -452,9 +463,10 @@ final class ClaudeSetupModel: ObservableObject {
         refreshToken += 1
         let token = refreshToken
         let support = applicationSupport
+        let detectCapabilities = detectCapabilities
         return Task { @MainActor in
             let (snapshots, updatedHelpers) = await Task.detached(priority: .utility) {
-                let caps = ClaudeSetupDetection.capabilities()
+                let caps = detectCapabilities()
                 var updated = 0
                 var snapshots: [ClaudeSetupDetection.Snapshot] = []
                 for path in paths {
@@ -569,11 +581,12 @@ final class ClaudeSetupModel: ObservableObject {
             return nil
         }
         let roots = ClaudeSetupDetection.setupRoots(configDirectory: root.url, applicationSupport: applicationSupport)
-        let bundleHelper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/HerdlyHook")
+        let bundleHelper = bundledHelper
         let capabilities = root.capabilities
+        let validateHelper = validateHelper
         return Task { @MainActor in
             let preparation = await Task.detached {
-                (ClaudeSetupDetection.boundedRegularData(at: bundleHelper), CodexSetupDetection.validateHelper(bundleHelper))
+                (ClaudeSetupDetection.boundedRegularData(at: bundleHelper), validateHelper(bundleHelper))
             }.value
             guard let helper = preparation.0, preparation.1 else {
                 message = "The bundled Herdly helper is unavailable or failed its self-test. Reinstall Herdly and try again."
@@ -594,6 +607,10 @@ final class ClaudeSetupModel: ObservableObject {
                 await startRefresh().value
             case .failure(let error):
                 message = error.localizedDescription
+                // The plan Configure used may be out of date (settings.json changed since the last
+                // detection). Read the folder again so the row and the next Configure use what is on
+                // disk now; otherwise every click retries the same stale plan and fails the same way.
+                await startRefresh().value
             }
         }
     }

@@ -637,3 +637,45 @@ private func settingsObject(_ data: Data) throws -> [String: Any] {
     #expect(ClaudeConnectionStatus.notConfigured.offersConfigure(requiresConfigure: false, usageMatches: true))
     #expect(ClaudeConnectionStatus.repairRequired("missing").offersConfigure(requiresConfigure: false, usageMatches: true))
 }
+
+/// A failed Configure reads the folder again, so the next click uses the settings on disk rather than
+/// retrying the stale plan forever ("Claude settings changed after the preview" that never cleared).
+@Test @MainActor func aFailedConfigureReadsTheFolderAgainSoTheNextClickSucceeds() async throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("herdly-stale-preview-" + UUID().uuidString,
+                                                                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let config = home.appendingPathComponent(".claude", isDirectory: true)
+    try FileManager.default.createDirectory(at: config.appendingPathComponent(ClaudeSessionRegistry.directoryName,
+                                                                               isDirectory: true),
+                                            withIntermediateDirectories: true)
+    let settings = config.appendingPathComponent("settings.json")
+    try Data("{}".utf8).write(to: settings)
+    let helper = home.appendingPathComponent("HerdlyHook")
+    try Data("helper".utf8).write(to: helper)
+
+    // The helper's self-test spawns a process with a short timeout; it is not what this test checks.
+    let model = ClaudeSetupModel(home: home, bundledHelper: helper, validateHelper: { _ in true },
+                                 detectCapabilities: { capabilities })
+    await model.startRefresh().value
+    let stale = try #require(model.roots.first)
+    guard let stalePlan = stale.plan, case .ready = stalePlan.status else {
+        Issue.record("expected a ready plan, got \(String(describing: stale.plan?.status))")
+        return
+    }
+
+    // Something else edits settings.json after the preview was read.
+    let edited = Data(#"{"theme":"dark"}"#.utf8)
+    try edited.write(to: settings)
+
+    await model.configure(stale)?.value
+    #expect(model.message == "Claude settings changed after the preview. Review setup again.")
+    #expect(try Data(contentsOf: settings) == edited)
+    let fresh = try #require(model.roots.first)
+    #expect(fresh.plan?.originalSettings == edited)
+
+    await model.configure(fresh)?.value
+    #expect(model.message == "")
+    #expect(model.roots.first?.installed == true)
+    let written = try JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any]
+    #expect(written?["theme"] as? String == "dark")
+}
