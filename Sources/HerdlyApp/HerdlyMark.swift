@@ -114,7 +114,7 @@ enum HerdlyMark {
         context.addPath(mark.copy(strokingWithWidth: strokeWidth * scale, lineCap: .round, lineJoin: .round, miterLimit: 10))
         context.clip()
         context.drawLinearGradient(
-            gradient([(0, 1, 1, 1, 1), (1, 0xA8 / 255, 0xA8 / 255, 0xAD / 255, 1)]),
+            gradient([(0, 1, 1, 1, 1), (1, CGFloat(0xA8) / 255, CGFloat(0xA8) / 255, CGFloat(0xAD) / 255, 1)]),
             start: point(512, 506 + (40 - 128) * scale / unit), end: point(512, 506 + (232 - 128) * scale / unit),
             options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         context.restoreGState()

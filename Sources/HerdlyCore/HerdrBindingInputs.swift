@@ -129,11 +129,15 @@ public enum HerdrBindingInputs {
             }
         }
         return newest.values.flatMap { $0 }.sorted {
-            ($0.sessionID, $0.agent.rawValue, $0.paneID ?? "", $0.socketPath ?? "",
-             $0.zellijPane?.sessionName ?? "", $0.zellijPane?.paneID ?? "")
-                < ($1.sessionID, $1.agent.rawValue, $1.paneID ?? "", $1.socketPath ?? "",
-                   $1.zellijPane?.sessionName ?? "", $1.zellijPane?.paneID ?? "")
+            sortKey($0).lexicographicallyPrecedes(sortKey($1))
         }
+    }
+
+    /// The fields `newestRecords` sorts by, in order; a missing field sorts as "". A helper, not one
+    /// inline tuple comparison, because Swift 6.1 (CI's Xcode 16.4) can't type-check that in time.
+    private static func sortKey(_ record: HerdrHookPaneRecord) -> [String] {
+        [record.sessionID, record.agent.rawValue, record.paneID ?? "", record.socketPath ?? "",
+         record.zellijPane?.sessionName ?? "", record.zellijPane?.paneID ?? ""]
     }
 
     // MARK: - Contact gate (ADR 0009)
