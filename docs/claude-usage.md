@@ -16,8 +16,33 @@ so it survives later checks and Review Again, and no further automatic upgrade r
 Configure or Undo Setup succeeds there, which clears it. Configure, Undo Setup, the helper refresh
 and this upgrade take turns on one queue (`ClaudeSetupWrites`), so a switch flipped mid-upgrade
 waits for it, and each re-reads the folder's files when its turn comes.
-Herdly does not scan credentials, merge roots, estimate usage, or substitute gateway spend limits for
-subscription usage.
+Herdly does not merge roots, estimate usage, or substitute gateway spend limits for subscription
+usage. Apart from the opt-in below, it does not read credentials.
+
+## Reading with the Claude login (Claude Desktop)
+
+Claude Desktop's Code tab runs no status line, so a user who works only there gets no reading from the
+bridge. Settings › General › Usage has an opt-in under the Claude Code row, "Read usage with my Claude
+login", off by default (UserDefaults `claudeAccountUsage`). While it is on, Herdly reads the login
+Claude Code saved in the macOS Keychain (generic password, service `Claude Code-credentials`; macOS
+may ask the user to allow it, and may ask again after an ad-hoc-signed rebuild) and sends its access
+token, in the `Authorization` header only, to `https://api.anthropic.com/api/oauth/usage` with
+`anthropic-beta: oauth-2025-04-20`. It asks every 5 minutes, or every 10 after a failure
+(`ClaudeAccountUsage`, `Companion+ClaudeAccountUsage.swift`).
+
+This endpoint is the one Claude's own usage page uses; Anthropic does not document it, and its shape
+(`five_hour` and `seven_day`, each `utilization` 0–100 and an ISO 8601 `resets_at`) is taken from what
+it returns. It may change or stop answering. Herdly never refreshes the token, since that would rotate
+the login Claude Code depends on: an expired token reads unavailable until Claude Code refreshes it.
+A missing login, a refused Keychain read, a 401/403, any other status, an unreadable reply, or a
+network failure reads unavailable with the reason on the row, and keeps nothing from an earlier
+success. Nothing is stored on disk; turning it off clears the reading at once. Preview, smoke and probe
+launches never read the Keychain.
+
+The account reading joins the folders' status-line readings under the scope `claude-account`, and
+`ClaudeUsageReading.newest` picks the most recently observed current one, so a fresher terminal
+reading still wins. Automated coverage is in `Tests/HerdlyCoreTests/ClaudeAccountUsageTests.swift`;
+the request itself has no automated check.
 
 ## Bridge behavior
 

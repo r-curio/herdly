@@ -24,7 +24,7 @@ extension Companion {
         // for its inventory but not connected (or waiting for a restart) writes no record Herdly watches.
         needs.sourceUnwatchedOrUnreadable = needs.sourceUnwatchedOrUnreadable || eventsPath.isEmpty
             || claude.roots.contains { $0.capabilities.supported && $0.hookSource == nil }
-        needs.timedStateDue = HookScanNeeds.claudeUsageResetDue(Array(claudeUsage.values) + claude.roots.compactMap(\.usage),
+        needs.timedStateDue = HookScanNeeds.claudeUsageResetDue(claudeUsageReadings + claude.roots.compactMap(\.usage),
                                                                 wallNow: wallNow)
         needs.herdlyInUse = presentationMode != .collapsed || NSApp.isActive
         return needs
