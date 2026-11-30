@@ -386,12 +386,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     var currentWeeklyLimit: CodexUsageWindow? { currentUsage?.weekly }
     /// Claude readings remain keyed by their selected configuration root; values are never merged.
     @Published var claudeUsage: [String: ClaudeUsageReading] = [:]
+    /// Usage read with the user's Claude login (`Companion+ClaudeAccountUsage.swift`); `.off` unless turned on.
+    @Published var claudeAccountUsage: ClaudeAccountUsage.Status = .off
+    var claudeAccountPoll: Task<Void, Never>?
     /// The strip's usage rings, Claude's then Codex's, from one clock reading so the rings drawn and
     /// the wing laid out for them agree.
     var usageStripReadouts: [UsageStripReadout] {
         let now = Date().timeIntervalSince1970
         return UsageStripReadouts.make(codex: usage?.current(now: now),
-                                       claude: ClaudeUsageReading.newest(claudeUsage.values, now: now),
+                                       claude: ClaudeUsageReading.newest(claudeUsageReadings, now: now),
                                        claudeWindows: appearance.claudeUsage.shown(fiveHourAvailable: claudeHasFiveHourLimit),
                                        codexWindows: appearance.codexUsage.shown(fiveHourAvailable: codexHasFiveHourLimit))
     }
@@ -399,7 +402,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     /// disables Codex's 5-hour box and the strip drops its inner ring (#488).
     var codexHasFiveHourLimit: Bool { CodexUsageReading.hasFiveHourLimit(usage) }
     /// The same for Claude, from the newest reading across its roots as Claude reported it (#490).
-    var claudeHasFiveHourLimit: Bool { ClaudeUsageReading.hasFiveHourLimit(claudeUsage.values) }
+    var claudeHasFiveHourLimit: Bool { ClaudeUsageReading.hasFiveHourLimit(claudeUsageReadings) }
     /// `--reminder-rollouts <path>` points lab runs at a copy of Codex's sessions tree.
     nonisolated static var rolloutRoot: URL {
         argumentValue(for: "--reminder-rollouts").map { URL(fileURLWithPath: $0) }
@@ -1158,6 +1161,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
         startTerminalApp()
         startWezTerm()
         startRex()
+        startClaudeAccountUsage()
         startHerdrApp()
         let stored = defaults.object(forKey: Companion.ghosttyEnabledKey) as? Bool
         if stored == true {

@@ -1522,6 +1522,8 @@ private struct UsageSection: View {
                 if showsClaude {
                     UsageWindowsRow(agent: "Claude Code", windows: claudeWindows,
                                     fiveHourAvailable: model.claudeHasFiveHourLimit)
+                    Divider().padding(.horizontal, SettingsStyle.rowInset)
+                    ClaudeAccountUsageRow(model: model)
                 }
                 if showsClaude && showsCodex {
                     Divider().padding(.horizontal, SettingsStyle.rowInset)
@@ -1532,6 +1534,24 @@ private struct UsageSection: View {
                 }
             }
         }
+    }
+}
+
+/// The opt-in under the Claude Code row: read usage with the user's Claude Code login, for Claude
+/// Desktop, where no status line reports it. The line beneath says how the last read went.
+private struct ClaudeAccountUsageRow: View {
+    @ObservedObject var model: Companion
+    private static let title = "Read usage with my Claude login"
+    private static let help = "For Claude Desktop, which doesn't report usage to Herdly. Herdly reads the login Claude Code saved in your Keychain and asks Claude for your limits every 5 minutes. macOS may ask you to allow this."
+
+    var body: some View {
+        SettingsRow(title: Self.title, detail: model.claudeAccountUsage.detail) {
+            HostSwitch(label: Self.title, isOn: Binding(get: { model.claudeAccountUsageEnabled },
+                                                        set: { model.setClaudeAccountUsage($0) }))
+        }
+        .contentShape(Rectangle())
+        .help(Self.help)
+        .accessibilityHint(Self.help)
     }
 }
 
