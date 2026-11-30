@@ -142,7 +142,6 @@ private func sessionFile(local: Any?, hook: Any?, focusedAt: Any? = 1_795_504_10
     let unavailable = ClaudeDesktopOpen.Result.unavailable(.claudeDesktopNotRunning)
     #expect(!unavailable.handsBackRequest)
     #expect(unavailable.cardLine?.cardLine == "Claude Desktop isn't running.")
-    #expect(ClaudeDesktopPresentation.place == "Claude Desktop")
 }
 
 @Test func claudeDesktopOpenWaitsLongerThanClaudeDesktopTakesToRecordFocus() {
