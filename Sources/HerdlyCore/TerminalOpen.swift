@@ -35,7 +35,10 @@ extension TerminalOpenRun: Sendable where Plan: Sendable, Failure: Sendable {}
 /// One host's steps. `revalidate` receives the pre-Open time read just before it and returns the plan
 /// every later step must still hold. `focusPane` and `verifyPane` are given only for a multiplexer pane,
 /// together or not at all. Every other step returns nil when it passed.
-public struct TerminalOpenSteps<Plan, Failure: Error> {
+///
+/// `Plan` and `Failure` are `Sendable` because the steps are nonisolated async closures awaited from the
+/// caller's isolation: Swift 6.1 (CI's Xcode 16.4) rejects a non-Sendable result crossing that boundary.
+public struct TerminalOpenSteps<Plan: Sendable, Failure: Error & Sendable> {
     public var now: () -> Double
     public var revalidate: (Double) async -> Result<Plan, Failure>
     public var focusPane: ((Plan) async -> Failure?)?
@@ -61,7 +64,7 @@ public struct TerminalOpenSteps<Plan, Failure: Error> {
 public enum TerminalOpenSequence {
     /// Runs the steps in order on the caller's isolation, each at most once, stopping at the first
     /// failure. A failure after a pane focus keeps that focus: there is no rollback.
-    public static func run<Plan, Failure: Error>(_ steps: TerminalOpenSteps<Plan, Failure>,
+    public static func run<Plan: Sendable, Failure: Error & Sendable>(_ steps: TerminalOpenSteps<Plan, Failure>,
                                           isolation: isolated (any Actor)? = #isolation) async -> TerminalOpenRun<Plan, Failure> {
         let preOpenAt = steps.now()
         let plan: Plan
