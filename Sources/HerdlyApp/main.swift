@@ -3252,10 +3252,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     }
 
     /// "project @ branch" for a row in the profile's label format, when its working directory is
-    /// known; "Claude Desktop" for a Claude Desktop session. A request that names its project but no path still shows that name, without a branch.
+    /// known, Claude Desktop sessions included (agreed 2026-11-30, superseding #471's "Claude Desktop").
+    /// A request that names its project but no path still shows that name, without a branch.
     func rowPlace(for item: AgentAttentionItem) -> String? {
-        // Agreed 2026-11-24 (#471): a Claude Desktop session's place names the app, not its folder.
-        if isClaudeDesktopSession(item.session) { return ClaudeDesktopPresentation.place }
         let format = appearance.labelFormat
         guard let directory = rowDirectory(for: item) else {
             return QueueRowPresentation.place(directory: item.approval?.details?.project, branch: nil, format: format)

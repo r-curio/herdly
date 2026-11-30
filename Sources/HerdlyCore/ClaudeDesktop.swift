@@ -10,12 +10,6 @@ import Foundation
 // by ADR 0016's verified Open, visit and dwell rules, with "visible" read from the session files'
 // `lastFocusedAt` and macOS's frontmost app (agreed 2026-11-24, #474).
 
-/// How a Claude Desktop session reads in the notch (agreed 2026-11-24, #471).
-public enum ClaudeDesktopPresentation {
-    /// The row's place, in place of "project @ branch".
-    public static let place = "Claude Desktop"
-}
-
 /// The exact Claude Desktop id of each hook session, from Claude Desktop's session files.
 public struct ClaudeDesktopSessionIndex: Equatable, Sendable {
     /// Claude Desktop's own bundle identifier.
