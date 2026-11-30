@@ -1504,6 +1504,37 @@ private struct UsageWindowsRow: View {
     }
 }
 
+/// Settings › General › Usage: a row for each agent switched on under Settings › Agents (its hooks
+/// installed: Codex's install record, or any Claude folder's), and no section when neither is on.
+/// Turning an agent off hides its row but keeps its saved choice for when it is turned on again.
+private struct UsageSection: View {
+    @ObservedObject var model: Companion
+    @ObservedObject var claude: ClaudeSetupModel
+    let claudeWindows: Binding<UsageWindows>
+    let codexWindows: Binding<UsageWindows>
+
+    var body: some View {
+        let showsClaude = claude.roots.contains(where: \.installed)
+        let showsCodex = model.setupInstalled
+        if showsClaude || showsCodex {
+            SettingsHeader("Usage")
+            SettingsCard {
+                if showsClaude {
+                    UsageWindowsRow(agent: "Claude Code", windows: claudeWindows,
+                                    fiveHourAvailable: model.claudeHasFiveHourLimit)
+                }
+                if showsClaude && showsCodex {
+                    Divider().padding(.horizontal, SettingsStyle.rowInset)
+                }
+                if showsCodex {
+                    UsageWindowsRow(agent: "Codex", windows: codexWindows,
+                                    fiveHourAvailable: model.codexHasFiveHourLimit)
+                }
+            }
+        }
+    }
+}
+
 /// The General pane holds the notch preview, the Display, Strip, Usage, Sprite and Session list choices
 /// (ending with Keep new cards open), and Launch at login under Startup; every change applies at once.
 private struct GeneralControls: View {
@@ -1559,14 +1590,8 @@ private struct GeneralControls: View {
             }
 
             // Each agent's ring draws only the windows checked here; unchecking both removes it (#488).
-            SettingsHeader("Usage")
-            SettingsCard {
-                UsageWindowsRow(agent: "Claude Code", windows: binding(\.claudeUsage),
-                                fiveHourAvailable: model.claudeHasFiveHourLimit)
-                Divider().padding(.horizontal, SettingsStyle.rowInset)
-                UsageWindowsRow(agent: "Codex", windows: binding(\.codexUsage),
-                                fiveHourAvailable: model.codexHasFiveHourLimit)
-            }
+            UsageSection(model: model, claude: model.claude,
+                         claudeWindows: binding(\.claudeUsage), codexWindows: binding(\.codexUsage))
 
             SettingsHeader("Sprite")
             SettingsCard {
