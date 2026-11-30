@@ -6,10 +6,42 @@ private func json(_ object: Any) -> Data { try! JSONSerialization.data(withJSONO
 
 @Test func accountCredentialReadsTheSavedAccessTokenUntilItExpires() {
     let saved = json(["claudeAiOauth": ["accessToken": "token-a", "refreshToken": "refresh", "expiresAt": 2_000_000]])
-    #expect(ClaudeAccountUsage.credential(saved, now: 1_999) == .token("token-a"))
+    let tokenA = ClaudeAccountUsage.AccessToken(value: "token-a", expiresAt: 2_000)
+    #expect(ClaudeAccountUsage.credential(saved, now: 1_999) == .token(tokenA))
     #expect(ClaudeAccountUsage.credential(saved, now: 2_000) == .expired)
     let noExpiry = json(["claudeAiOauth": ["accessToken": "token-b"]])
-    #expect(ClaudeAccountUsage.credential(noExpiry, now: 9_999_999) == .token("token-b"))
+    #expect(ClaudeAccountUsage.credential(noExpiry, now: 9_999_999)
+        == .token(.init(value: "token-b", expiresAt: nil)))
+}
+
+@Test func keptAccessTokenIsReusedOnlyUntilItExpires() {
+    let token = ClaudeAccountUsage.AccessToken(value: "token-a", expiresAt: 2_000)
+    #expect(token.isUsable(now: 1_999.9))
+    #expect(!token.isUsable(now: 2_000))
+    #expect(ClaudeAccountUsage.AccessToken(value: "token-b", expiresAt: nil).isUsable(now: .greatestFiniteMagnitude))
+}
+
+@Test func securityToolOutcomeMapsToALoginRead() {
+    let saved = Data("{\"claudeAiOauth\":{}}".utf8)
+    #expect(ClaudeAccountUsage.loginRead(exitStatus: 0, output: saved + Data("\n".utf8)) == .saved(saved))
+    #expect(ClaudeAccountUsage.loginRead(exitStatus: 0, output: saved) == .saved(saved))
+    #expect(ClaudeAccountUsage.loginRead(exitStatus: 44, output: Data()) == .missing)
+    // Denied, cancelled (`errSecUserCanceled`), auth failure or anything else stops reading.
+    for status: Int32 in [1, 36, 51, 128, 255] {
+        #expect(ClaudeAccountUsage.loginRead(exitStatus: status, output: saved) == .refused)
+    }
+    #expect(ClaudeAccountUsage.securityArguments == ["find-generic-password", "-s", "Claude Code-credentials", "-w"])
+}
+
+@Test func aRefusedKeychainReadStopsPollingUntilTheUserAsksAgain() throws {
+    #expect(ClaudeAccountUsage.Status.refused.nextPoll == nil)
+    #expect(ClaudeAccountUsage.Status.off.nextPoll == nil)
+    #expect(ClaudeAccountUsage.Status.refused.reading == nil)
+    #expect(ClaudeAccountUsage.Status.refused.detail == ClaudeAccountUsage.keychainDenied)
+    #expect(ClaudeAccountUsage.Status.unavailable(ClaudeAccountUsage.expiredLogin).nextPoll == ClaudeAccountUsage.retryInterval)
+    let reading = try #require(ClaudeAccountUsage.reading(
+        json(["seven_day": ["utilization": 5, "resets_at": "2026-12-04T08:00:00Z"]]), observedAt: 0))
+    #expect(ClaudeAccountUsage.Status.ready(reading).nextPoll == ClaudeAccountUsage.pollInterval)
 }
 
 @Test func accountCredentialRejectsMalformedLogins() {

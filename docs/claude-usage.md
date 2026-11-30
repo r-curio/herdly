@@ -24,17 +24,31 @@ usage. Apart from the opt-in below, it does not read credentials.
 Claude Desktop's Code tab runs no status line, so a user who works only there gets no reading from the
 bridge. Settings › General › Usage has an opt-in under the Claude Code row, "Read usage with my Claude
 login", off by default (UserDefaults `claudeAccountUsage`). While it is on, Herdly reads the login
-Claude Code saved in the macOS Keychain (generic password, service `Claude Code-credentials`; macOS
-may ask the user to allow it, and may ask again after an ad-hoc-signed rebuild) and sends its access
-token, in the `Authorization` header only, to `https://api.anthropic.com/api/oauth/usage` with
-`anthropic-beta: oauth-2025-04-20`. It asks every 5 minutes, or every 10 after a failure
+Claude Code saved in the macOS Keychain (generic password, service `Claude Code-credentials`) and sends
+its access token, in the `Authorization` header only, to `https://api.anthropic.com/api/oauth/usage`
+with `anthropic-beta: oauth-2025-04-20`. It asks every 5 minutes, or every 10 after a failure
 (`ClaudeAccountUsage`, `Companion+ClaudeAccountUsage.swift`).
+
+Herdly reads the login by running `/usr/bin/security find-generic-password -s "Claude Code-credentials"
+-w`, not with a direct Keychain call. Claude Code saves its login with that tool and rewrites the item
+every time it refreshes its token; the rewritten item's access list trusts `/usr/bin/security` and
+nothing else. A direct read therefore asked for the login keychain password after each refresh (and
+after each ad-hoc-signed rebuild), even after "Always Allow". Through the tool the read is silent,
+which was checked on 2026-11-30 with the item's access list showing `/usr/bin/security`. This relies on
+how Claude Code saves its login and may change.
+
+The access token is kept in the poll task's memory, never the refresh token, and the Keychain is read
+again only when there is none, it has expired, or Claude answers 401/403 (then Herdly reads once more
+and retries only if the saved token changed). If the read is refused, cancelled, fails, or takes more
+than 2 minutes (left for a prompt the user hasn't answered), the row says so with a Try Again button and
+polling stops: no background poll repeats a Keychain prompt. Try Again, or turning the switch off and
+on, reads again.
 
 This endpoint is the one Claude's own usage page uses; Anthropic does not document it, and its shape
 (`five_hour` and `seven_day`, each `utilization` 0–100 and an ISO 8601 `resets_at`) is taken from what
 it returns. It may change or stop answering. Herdly never refreshes the token, since that would rotate
 the login Claude Code depends on: an expired token reads unavailable until Claude Code refreshes it.
-A missing login, a refused Keychain read, a 401/403, any other status, an unreadable reply, or a
+A missing login, a 401/403, any other status, an unreadable reply, or a
 network failure reads unavailable with the reason on the row, and keeps nothing from an earlier
 success. Nothing is stored on disk; turning it off clears the reading at once. Preview, smoke and probe
 launches never read the Keychain.
