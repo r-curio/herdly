@@ -66,9 +66,13 @@ enum ClaudeSetupDetection {
 
     /// Usage limits are always on for every folder (#481, A4): the plan wraps an existing status line
     /// when the compatibility probe passes and otherwise leaves it byte-identical, reading usage unavailable.
+    /// `statusLineProbe` runs that probe on the existing command; tests whose subject is not the probe
+    /// give it a longer budget, since starting a process can take seconds on a loaded machine.
     static func setupSnapshot(root: URL, applicationSupport: URL, capabilities: ClaudeCapabilities,
                               inventoryStatus: ActiveSessionStatus? = nil,
-                              titleSettingRequired titleRequired: Bool = ClaudeSetupDetection.titleSettingRequired()) -> Snapshot {
+                              titleSettingRequired titleRequired: Bool = ClaudeSetupDetection.titleSettingRequired(),
+                              statusLineProbe: (String) -> Bool = { ClaudeStatusLineCompatibility.probe(command: $0) })
+        -> Snapshot {
         let usageEnabled = true
         let roots = setupRoots(configDirectory: root, applicationSupport: applicationSupport)
         let manager = FileManager.default
@@ -88,7 +92,8 @@ enum ClaudeSetupDetection {
         } else if installRecordExists && !installRecordPresent {
             plannerPlan = nil
         } else {
-            let statusLineCompatible = statusLineCompatibility(settings: settings, usageEnabled: usageEnabled)
+            let statusLineCompatible = statusLineCompatibility(settings: settings, usageEnabled: usageEnabled,
+                                                               probe: statusLineProbe)
             plannerPlan = ClaudeSetupPlanner.plan(capabilities: capabilities, settings: settings,
                                                   helperPath: roots.helperURL, eventsPath: roots.eventsDirectory,
                                                   sourceScope: root,
@@ -156,11 +161,11 @@ enum ClaudeSetupDetection {
         return await writes.run { makeInstaller().upgradeUsage(plan, roots: roots, capabilities: capabilities) }
     }
 
-    private static func statusLineCompatibility(settings: Data, usageEnabled: Bool) -> Bool? {
+    private static func statusLineCompatibility(settings: Data, usageEnabled: Bool, probe: (String) -> Bool) -> Bool? {
         guard usageEnabled, let object = try? JSONSerialization.jsonObject(with: settings) as? [String: Any],
               let command = ClaudeStatusLineBridge.statusLineCommand(object["statusLine"]),
               !ClaudeStatusLineBridge.isBridgeCommand(command) else { return nil }
-        return ClaudeStatusLineCompatibility.probe(command: command)
+        return probe(command)
     }
 
     static func activeSessionsStatus(root: URL, capabilities: ClaudeCapabilities,
@@ -333,7 +338,7 @@ enum ClaudeSetupDetection {
 
     static func runBounded(_ url: URL, arguments: [String], environment: [String: String]? = nil,
                            timeout: TimeInterval = 2) -> (status: Int32, output: Data)? {
-        let process = Process(), output = Pipe()
+        let process = Process(), output = Pipe().closingOnExec()
         var buffer = Data()
         process.executableURL = url
         process.arguments = arguments

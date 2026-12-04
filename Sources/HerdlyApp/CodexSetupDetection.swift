@@ -166,7 +166,7 @@ enum CodexSetupDetection {
     }
 
     private static func runBounded(_ url: URL, arguments: [String], timeout: TimeInterval = 2) -> (status: Int32, output: Data)? {
-        let process = Process(), output = Pipe()
+        let process = Process(), output = Pipe().closingOnExec()
         process.executableURL = url
         process.arguments = arguments
         process.standardOutput = output

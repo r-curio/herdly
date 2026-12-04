@@ -332,6 +332,9 @@ enum HerdrSubprocess {
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0, min(timeout, 86_400)) * 1_000_000_000)
         var descriptors: [Int32] = [-1, -1]
         guard pipe(&descriptors) == 0 else { return .failure(.herdrNotFound) }
+        // Close-on-exec, so a child another thread starts meanwhile cannot hold the pipe open (see
+        // `Pipe.closingOnExec`); the spawn dup2s the write end onto the child's stdout.
+        descriptors.forEach { _ = fcntl($0, F_SETFD, FD_CLOEXEC) }
         let output = descriptors[0]
         defer { close(output) }
         let spawned = AgentUpdateRunner.spawnGroup(executable: executable, arguments: arguments,

@@ -22,3 +22,15 @@ enum ChildExit {
         return process.isRunning ? nil : process.terminationStatus
     }
 }
+
+extension Pipe {
+    /// This pipe with both ends close-on-exec. Foundation's `Process` keeps inherited descriptors, so
+    /// without it a child another thread starts meanwhile holds the pipe open: a `cat` probe then got
+    /// no EOF on stdin until that unrelated child exited, two seconds later (#421). `Process` dup2s the
+    /// ends it hands its own child onto stdin, stdout or stderr, which clears the flag there.
+    func closingOnExec() -> Pipe {
+        _ = fcntl(fileHandleForReading.fileDescriptor, F_SETFD, FD_CLOEXEC)
+        _ = fcntl(fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC)
+        return self
+    }
+}

@@ -14,9 +14,12 @@ private func temporaryRoot(_ name: String) -> URL {
 }
 
 /// The folder's setup as the Claude row reads it, from a temporary config folder and support folder.
+/// The status-line probe still runs the command, with ten seconds rather than 0.75 to finish: these
+/// tests are about the switch, and a busy machine can take seconds to start a process (#421).
 private func claudeSnapshot(_ config: URL, support: URL) -> ClaudeSetupDetection.Snapshot {
     ClaudeSetupDetection.setupSnapshot(root: config, applicationSupport: support, capabilities: claudeCapabilities,
-                                       inventoryStatus: .available(restartCount: 0), titleSettingRequired: false)
+                                       inventoryStatus: .available(restartCount: 0), titleSettingRequired: false,
+                                       statusLineProbe: { ClaudeStatusLineCompatibility.probe(command: $0, timeout: 10) })
 }
 
 private func claudeRow(_ snapshot: ClaudeSetupDetection.Snapshot) -> AgentSettingsRow {
