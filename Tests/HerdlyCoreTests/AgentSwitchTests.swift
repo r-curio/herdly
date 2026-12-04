@@ -408,9 +408,13 @@ private func gatedWrites(to target: URL, entered: AsyncStream<Void>.Continuation
     let snapshot = claudeSnapshot(folder.config, support: folder.support)
     let support = folder.support
     let upgrade = Task {
-        await ClaudeSetupDetection.upgradeUsage(snapshot, applicationSupport: support, writes: writes,
-                                                makeInstaller: gatedWrites(to: folder.roots.settingsURL,
-                                                                           entered: enteredContinuation, release: release))
+        // Ends the wait below if the upgrade returns without reaching the gated write, so the test
+        // fails instead of waiting forever.
+        defer { enteredContinuation.finish() }
+        return await ClaudeSetupDetection.upgradeUsage(snapshot, applicationSupport: support, writes: writes,
+                                                       makeInstaller: gatedWrites(to: folder.roots.settingsURL,
+                                                                                  entered: enteredContinuation,
+                                                                                  release: release))
     }
     for await _ in entered { break }
     // The upgrade is mid-write. Undo is issued now and must wait its turn.
@@ -437,7 +441,11 @@ private func gatedWrites(to target: URL, entered: AsyncStream<Void>.Continuation
     let stale = claudeSnapshot(folder.config, support: folder.support)
     let roots = folder.roots
     let undoInstaller = gatedWrites(to: roots.settingsURL, entered: enteredContinuation, release: release)
-    let undo = Task { try await writes.run { try undoInstaller().undo(roots: roots) } }
+    let undo = Task {
+        // Ends the wait below if Undo returns without reaching the gated write.
+        defer { enteredContinuation.finish() }
+        return try await writes.run { try undoInstaller().undo(roots: roots) }
+    }
     for await _ in entered { break }
     let support = folder.support
     let (issued, issuedContinuation) = AsyncStream.makeStream(of: Void.self)

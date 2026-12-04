@@ -73,7 +73,7 @@ enum ClaudeStatusLineCompatibility {
     }
 
     private static func wait(for process: Process, until deadline: Date) -> Bool {
-        while process.isRunning {
+        while ChildExit.status(of: process) == nil {
             let remaining = deadline.timeIntervalSinceNow
             guard remaining > 0 else { return false }
             Thread.sleep(forTimeInterval: min(0.01, remaining))

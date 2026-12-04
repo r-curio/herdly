@@ -348,29 +348,28 @@ enum ClaudeSetupDetection {
         }
         output.fileHandleForWriting.closeFile()
         let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning && Date() < deadline {
+        // The exit is read from the kernel (`ChildExit`): `Process` can report it a minute late under load.
+        while ChildExit.status(of: process) == nil && Date() < deadline {
             _ = drain(descriptor, into: &buffer)
             Thread.sleep(forTimeInterval: 0.01)
         }
-        guard !process.isRunning else {
+        guard let status = ChildExit.status(of: process) else {
             process.terminate()
             let terminationDeadline = Date().addingTimeInterval(0.2)
-            while process.isRunning && Date() < terminationDeadline {
+            while ChildExit.status(of: process) == nil && Date() < terminationDeadline {
                 _ = drain(descriptor, into: &buffer)
                 Thread.sleep(forTimeInterval: 0.01)
             }
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            process.waitUntilExit()
+            if ChildExit.status(of: process) == nil { kill(process.processIdentifier, SIGKILL) }
             _ = drain(descriptor, into: &buffer)
             return nil
         }
-        process.waitUntilExit()
         let drainDeadline = Date().addingTimeInterval(0.02)
         while Date() < drainDeadline {
             if drain(descriptor, into: &buffer) { break }
             Thread.sleep(forTimeInterval: 0.005)
         }
-        return (process.terminationStatus, buffer)
+        return (status, buffer)
     }
 
     private static func atLeast(_ value: String?, _ minimum: String) -> Bool {
