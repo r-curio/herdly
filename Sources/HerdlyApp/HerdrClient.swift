@@ -318,40 +318,108 @@ enum HerdrSocket {
 // MARK: - Subprocesses
 
 enum HerdrSubprocess {
-    /// The `HerdrClient.Runner` used in the app: stderr is discarded, stdout is drained on a
-    /// background queue so a large listing cannot stall the child, and the deadline applies to the
-    /// child itself, which is terminated when it passes.
+    /// The `HerdrClient.Runner` used in the app: stdin and stderr are /dev/null, and the deadline
+    /// applies to the child, whose process group is killed when it passes.
+    ///
+    /// The calling thread watches the child itself, with one kqueue for its exit and its stdout, so
+    /// nothing depends on another thread being scheduled. `Process` reports an exit, and a drain
+    /// block reads a pipe, on GCD's global queues, which get no thread while every CPU is busy: on a
+    /// three-core machine a trivial child's exit went unseen for over a minute and the scan timed out
+    /// (#421). Output past `limit` is malformed at once; the child is killed rather than left
+    /// blocked on a full pipe.
     @Sendable static func run(executable: String, arguments: [String], timeout: Double,
                               limit: Int) -> Result<String, HerdrUnavailableReason> {
-        let process = Process(), output = Pipe()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        let exited = DispatchSemaphore(value: 0), drained = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in exited.signal() }
-        do { try process.run() } catch { return .failure(.herdrNotFound) }
-        // Written once by the drain block before `drained` is signalled and read only after the
-        // wait on `drained` succeeds, so the semaphore orders every access.
-        final class Box: @unchecked Sendable { var bytes: Data? }
-        let box = Box()
-        let reader = output.fileHandleForReading
-        DispatchQueue.global(qos: .utility).async {
-            box.bytes = try? reader.read(upToCount: limit + 1)
-            drained.signal()
-        }
-        let deadline = DispatchTime.now() + max(0, timeout)
-        guard exited.wait(timeout: deadline) == .success else {
-            process.terminate()
+        let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0, min(timeout, 86_400)) * 1_000_000_000)
+        var descriptors: [Int32] = [-1, -1]
+        guard pipe(&descriptors) == 0 else { return .failure(.herdrNotFound) }
+        let output = descriptors[0]
+        defer { close(output) }
+        let spawned = AgentUpdateRunner.spawnGroup(executable: executable, arguments: arguments,
+                                                   environment: ProcessInfo.processInfo.environment,
+                                                   stdout: descriptors[1], stderr: nil)
+        close(descriptors[1])
+        guard let pid = spawned else { return .failure(.herdrNotFound) }
+        switch watch(pid, output: output, limit: limit, until: deadline) {
+        case .finished(let bytes):
+            var status: Int32 = 0
+            while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
+            guard status == 0 else { return .failure(.malformedReply) }
+            return .success(String(decoding: bytes, as: UTF8.self))
+        case .timedOut:
+            stop(pid)
             return .failure(.timeout)
+        case .malformed:
+            stop(pid)
+            return .failure(.malformedReply)
         }
-        // The drain runs at utility priority, which heavy load can starve after the child exits, so it
-        // may use what is left of the deadline, and at least one second.
-        guard drained.wait(timeout: max(deadline, .now() + 1)) == .success else { return .failure(.timeout) }
-        guard process.terminationStatus == 0, let bytes = box.bytes,
-              bytes.count <= limit else { return .failure(.malformedReply) }
-        return .success(String(decoding: bytes, as: UTF8.self))
+    }
+
+    private enum Watch {
+        /// The child has exited and its stdout reached EOF.
+        case finished(Data)
+        /// No exit and EOF before the deadline, or the kqueue could not be set up.
+        case timedOut
+        /// The output passed its limit or could not be read.
+        case malformed
+    }
+
+    /// Waits on the calling thread until `pid` exits and `output` reaches EOF, the output passes
+    /// `limit`, or the absolute `deadline` (`DispatchTime` nanoseconds) passes. Does not reap `pid`.
+    private static func watch(_ pid: pid_t, output: Int32, limit: Int, until deadline: UInt64) -> Watch {
+        let queue = kqueue()
+        guard queue >= 0 else { return .timedOut }
+        defer { close(queue) }
+        var exited = false, ended = false
+        var exit = kevent(ident: UInt(pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_ONESHOT),
+                          fflags: NOTE_EXIT, data: 0, udata: nil)
+        if kevent(queue, &exit, 1, nil, 0, nil) == -1 {
+            // ESRCH: the child is already exiting, so the reap that follows returns at once.
+            guard errno == ESRCH else { return .timedOut }
+            exited = true
+        }
+        var readable = kevent(ident: UInt(output), filter: Int16(EVFILT_READ), flags: UInt16(EV_ADD),
+                              fflags: 0, data: 0, udata: nil)
+        guard kevent(queue, &readable, 1, nil, 0, nil) == 0 else { return .timedOut }
+
+        var bytes = Data()
+        var chunk = [UInt8](repeating: 0, count: 65536)
+        while !(exited && ended) {
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard now < deadline else { return .timedOut }
+            let remaining = deadline - now
+            var wait = timespec(tv_sec: Int(remaining / 1_000_000_000), tv_nsec: Int(remaining % 1_000_000_000))
+            var event = kevent()
+            let count = kevent(queue, nil, 0, &event, 1, &wait)
+            if count < 0 {
+                guard errno == EINTR else { return .timedOut }
+                continue
+            }
+            guard count == 1 else { continue }
+            if event.filter == Int16(EVFILT_PROC) {
+                exited = true
+                continue
+            }
+            let read = Darwin.read(output, &chunk, chunk.count)
+            if read > 0 {
+                bytes.append(contentsOf: chunk[0..<read])
+                if bytes.count > limit { return .malformed }
+            } else if read == 0 {
+                ended = true
+                var remove = kevent(ident: UInt(output), filter: Int16(EVFILT_READ), flags: UInt16(EV_DELETE),
+                                    fflags: 0, data: 0, udata: nil)
+                _ = kevent(queue, &remove, 1, nil, 0, nil)
+            } else if errno != EINTR && errno != EAGAIN {
+                return .malformed
+            }
+        }
+        return .finished(bytes)
+    }
+
+    /// Kills the child's process group, which `spawnGroup` made it lead, and reaps the child.
+    private static func stop(_ pid: pid_t) {
+        _ = killpg(pid, SIGKILL)
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
     }
 }
 
