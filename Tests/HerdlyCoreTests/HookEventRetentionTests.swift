@@ -515,6 +515,32 @@ private func backgroundRequest(_ lab: EventLab, session: String, startedAgo: Tim
     #expect(requestsAfterRestart(lab).map(\.identity.call) == ["sub"])
 }
 
+@Test func retentionKeepsTheBatchThatResolvedARunningSubagentsRequest() throws {
+    // A foreground subagent in a live turn has no age bound, so its refused call stays open past the hour.
+    // The batch that names no calls but resolved its request must stay with it, or a relaunch brings it back.
+    let lab = try EventLab()
+    defer { lab.remove() }
+    let session = UUID().uuidString, claude = "herdly-claude-hook-v1"
+    func at(_ ago: TimeInterval, _ event: String, _ fields: [String: Any]) throws -> URL {
+        try lab.record(event, session: session, age: ago, source: claude, fields: fields)
+    }
+    try at(3 * hour, "UserPromptSubmit", ["prompt_id": "p1"])
+    try at(3 * hour - 1, "SubagentStart", ["prompt_id": "p1", "agent_id": "a1", "agent_type": "Explore"])
+    let call = try at(2 * hour, "PreToolUse", ["prompt_id": "p1", "agent_id": "a1", "tool_name": "Bash",
+                                               "tool_use_id": "sub", "tool_input": ["command": "touch marker"]])
+    try at(2 * hour - 0.5, "PermissionRequest", ["prompt_id": "p1", "agent_id": "a1", "tool_name": "Bash",
+                                                 "tool_input": ["command": "touch marker"]])
+    let batch = try at(2 * hour - 30, "PostToolBatch", ["prompt_id": "p1", "agent_id": "a1"])
+    // Another subagent's unrelated batch has nothing kept to answer for and goes on the tool schedule.
+    let otherBatch = try at(2 * hour - 40, "PostToolBatch", ["prompt_id": "p1", "agent_id": "a2"])
+    #expect(requestsAfterRestart(lab).isEmpty)
+    HookEventRetention.prune(lab.root, now: lab.now)
+    #expect(lab.exists(call))
+    #expect(lab.exists(batch))
+    #expect(!lab.exists(otherBatch))
+    #expect(requestsAfterRestart(lab).isEmpty)
+}
+
 private func readerRequests(_ lab: EventLab) -> [AgentApproval] {
     ClaudeObservationReader.scan(events: lab.root, sourceScope: lab.root.path, installationID: "lab",
                                  now: lab.now.timeIntervalSince1970).observations.compactMap {

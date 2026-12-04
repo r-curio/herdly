@@ -96,7 +96,11 @@ the run whose span holds its capture time. A request from a call a run holds car
 `AgentApproval.subagentID`. Its parent turn's own end (its `Stop`, `StopFailure`, or a newer prompt) ends
 only the session's own calls and request, never that one, and the queue does not let the turn's result
 resolve it, so the `StopFailure` repeated on each scan cannot clear it; its deadline runs from the
-request's own arrival. Its resolution evidence is its call's completion, or the end of its run: that
+request's own arrival. Its resolution evidence is its call's completion; that subagent's own
+`PostToolBatch` captured after the request arrived (Claude's batch records name no calls, recorded
+2026-12-04 across 2,857 records, but a subagent runs its batches in order and cannot finish one while a
+call in it waits on a permission prompt, so a later batch means the prompt closed; which answer was given
+is not claimed, and the call ends with the request); or the end of its run: that
 subagent's own `SubagentStop` (a native "No" fires no hook, and a killed subagent sends no completion),
 the session's end, or the age bound, which also end its other uncompleted calls. Another subagent's stop
 and later prompts in the session leave it, and the session's own requests are untouched. A request whose `agent_id` is missing or malformed, or whose call no run

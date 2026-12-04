@@ -545,6 +545,52 @@ private func approvalCalls(_ session: HeldSession) -> [String] {
     #expect(own.queue.items.first { $0.approval != nil }?.approval?.subagentID == nil)
 }
 
+// Claude's PostToolBatch names no calls (recorded 2026-12-04: none of 2,857 live records carries
+// `tool_use_ids`). A subagent cannot finish the batch holding a call that waits on a permission prompt,
+// so its own batch finishing after the request arrived closes that request, answered either way.
+@Test func subagentsOwnBatchFinishingAfterItsRequestResolvesIt() throws {
+    var session = HeldSession([promptSubmit, record("SubagentStart", at: 2, agent: "a1"), record("Stop", at: 3)]
+                              + subagentRequest())
+    try session.scan(now: 40)
+    #expect(session.queue.items.contains { $0.kind == .handedBackApproval })
+    // The subagent keeps working after a native "No": no PostToolUse, no stop, no status change.
+    session.records.append(record("PostToolBatch", at: 41, agent: "a1"))
+    try session.scan(now: 42)
+    #expect(approvalCalls(session).isEmpty)
+    // The subagent itself still runs.
+    #expect(session.subagents == ["a1"])
+}
+
+@Test func batchBeforeTheRequestOrFromAnotherAgentLeavesIt() throws {
+    // The batch before the requested call (captured ahead of the request) is the subagent's previous one.
+    var earlier = HeldSession([promptSubmit, record("SubagentStart", at: 2, agent: "a1"),
+                               record("PostToolBatch", at: 4.9, agent: "a1")] + subagentRequest())
+    try earlier.scan(now: 6)
+    #expect(approvalCalls(earlier) == ["sub"])
+
+    // Another subagent's batch, or the session's own, says nothing about this prompt.
+    var other = HeldSession([promptSubmit, record("SubagentStart", at: 2, agent: "a1"),
+                             record("SubagentStart", at: 2.5, agent: "a2")] + subagentRequest()
+                            + [record("PostToolBatch", at: 7, agent: "a2"), record("PostToolBatch", at: 8)])
+    try other.scan(now: 9)
+    #expect(approvalCalls(other) == ["sub"])
+
+    // A batch that names its calls clears only those, as before.
+    var named = HeldSession([promptSubmit, record("SubagentStart", at: 2, agent: "a1")] + subagentRequest()
+                            + [record("PostToolBatch", at: 7, agent: "a1", input: ["tool_use_ids": ["elsewhere"]])])
+    try named.scan(now: 8)
+    #expect(approvalCalls(named) == ["sub"])
+}
+
+@Test func subagentsBatchLeavesTheSessionsOwnRequest() throws {
+    var own = HeldSession([promptSubmit, record("SubagentStart", at: 2, agent: "a1"),
+                           record("PreToolUse", at: 4, tool: "Bash", call: "own", input: ["command": "touch own"]),
+                           record("PermissionRequest", at: 4.5, tool: "Bash", input: ["command": "touch own"]),
+                           record("PostToolBatch", at: 6, agent: "a1")])
+    try own.scan(now: 7)
+    #expect(approvalCalls(own) == ["own"])
+}
+
 @Test func olderClosedTurnsSubagentRequestEndsWithItsSubagentNotWithLaterPrompts() throws {
     var session = HeldSession([promptSubmit, record("SubagentStart", at: 2, agent: "a1"), record("Stop", at: 3),
                                record("UserPromptSubmit", at: 4, prompt: "p2"), record("Stop", at: 4.5, prompt: "p2")]

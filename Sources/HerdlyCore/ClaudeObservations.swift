@@ -530,6 +530,23 @@ public enum ClaudeObservationReader {
             subagents[record.session] = running
         }
 
+        /// Claude's `PostToolBatch` names no calls (none recorded so far carries `tool_use_ids`), but a
+        /// subagent runs its batches one after another and cannot finish one while a call in it waits on a
+        /// permission prompt. So that subagent's batch finishing after its request arrived means the prompt
+        /// has closed, answered either way: a native "No" fires no hook. The request and its call end; which
+        /// answer was given is not claimed. Other subagents' requests and the session's own are untouched.
+        func finishSubagentRequests(of agent: String, at record: Record) {
+            for (id, var turn) in turns where turn.session == record.session {
+                guard let approval = turn.approval, approval.arrivedAt < record.capturedAt,
+                      let call = turn.tools[approval.identity.call], call.agent.id == agent,
+                      call.at < record.capturedAt else { continue }
+                turn.tools.removeValue(forKey: call.id)
+                turn.approval = nil
+                turns[id] = turn
+                finishSubagentCalls([call.id], of: record)
+            }
+        }
+
         for record in records {
             if subagentsEndingEvents.contains(record.event) { subagents.removeValue(forKey: record.session) }
             switch record.event {
@@ -693,7 +710,10 @@ public enum ClaudeObservationReader {
             case "PostToolBatch":
                 guard let promptID = record.promptID else { continue }
                 let ids = record.batchToolIDs
-                guard !ids.isEmpty else { continue }
+                guard !ids.isEmpty else {
+                    if let agent = record.agent.id { finishSubagentRequests(of: agent, at: record) }
+                    continue
+                }
                 finishSubagentCalls(ids, of: record)
                 let identity = AgentSessionIdentity(source: .claude, sourceScope: scope,
                                                     session: record.session, surface: .cli)
