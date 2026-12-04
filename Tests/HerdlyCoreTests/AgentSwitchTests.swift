@@ -14,9 +14,12 @@ private func temporaryRoot(_ name: String) -> URL {
 }
 
 /// The folder's setup as the Claude row reads it, from a temporary config folder and support folder.
+/// The status-line probe still runs the command, with ten seconds rather than 0.75 to finish: these
+/// tests are about the switch, and a busy machine can take seconds to start a process (#421).
 private func claudeSnapshot(_ config: URL, support: URL) -> ClaudeSetupDetection.Snapshot {
     ClaudeSetupDetection.setupSnapshot(root: config, applicationSupport: support, capabilities: claudeCapabilities,
-                                       inventoryStatus: .available(restartCount: 0), titleSettingRequired: false)
+                                       inventoryStatus: .available(restartCount: 0), titleSettingRequired: false,
+                                       statusLineProbe: { ClaudeStatusLineCompatibility.probe(command: $0, timeout: 10) })
 }
 
 private func claudeRow(_ snapshot: ClaudeSetupDetection.Snapshot) -> AgentSettingsRow {
@@ -408,9 +411,13 @@ private func gatedWrites(to target: URL, entered: AsyncStream<Void>.Continuation
     let snapshot = claudeSnapshot(folder.config, support: folder.support)
     let support = folder.support
     let upgrade = Task {
-        await ClaudeSetupDetection.upgradeUsage(snapshot, applicationSupport: support, writes: writes,
-                                                makeInstaller: gatedWrites(to: folder.roots.settingsURL,
-                                                                           entered: enteredContinuation, release: release))
+        // Ends the wait below if the upgrade returns without reaching the gated write, so the test
+        // fails instead of waiting forever.
+        defer { enteredContinuation.finish() }
+        return await ClaudeSetupDetection.upgradeUsage(snapshot, applicationSupport: support, writes: writes,
+                                                       makeInstaller: gatedWrites(to: folder.roots.settingsURL,
+                                                                                  entered: enteredContinuation,
+                                                                                  release: release))
     }
     for await _ in entered { break }
     // The upgrade is mid-write. Undo is issued now and must wait its turn.
@@ -437,7 +444,11 @@ private func gatedWrites(to target: URL, entered: AsyncStream<Void>.Continuation
     let stale = claudeSnapshot(folder.config, support: folder.support)
     let roots = folder.roots
     let undoInstaller = gatedWrites(to: roots.settingsURL, entered: enteredContinuation, release: release)
-    let undo = Task { try await writes.run { try undoInstaller().undo(roots: roots) } }
+    let undo = Task {
+        // Ends the wait below if Undo returns without reaching the gated write.
+        defer { enteredContinuation.finish() }
+        return try await writes.run { try undoInstaller().undo(roots: roots) }
+    }
     for await _ in entered { break }
     let support = folder.support
     let (issued, issuedContinuation) = AsyncStream.makeStream(of: Void.self)

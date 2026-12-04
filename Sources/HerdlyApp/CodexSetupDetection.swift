@@ -166,21 +166,22 @@ enum CodexSetupDetection {
     }
 
     private static func runBounded(_ url: URL, arguments: [String], timeout: TimeInterval = 2) -> (status: Int32, output: Data)? {
-        let process = Process(), output = Pipe()
+        let process = Process(), output = Pipe().closingOnExec()
         process.executableURL = url
         process.arguments = arguments
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { return nil }
         let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
-        guard !process.isRunning else {
+        // The exit is read from the kernel (`ChildExit`): `Process` can report it a minute late under load.
+        while ChildExit.status(of: process) == nil && Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+        guard let status = ChildExit.status(of: process) else {
             process.terminate()
             return nil
         }
         // A process that prints nothing (the helper self-test) is still a completed run.
         let data = (try? output.fileHandleForReading.read(upToCount: 64 * 1024)) ?? Data()
-        return (process.terminationStatus, data)
+        return (status, data)
     }
 
     private static func atLeast(_ value: String?, _ minimum: String) -> Bool {

@@ -13,8 +13,8 @@ enum ClaudeStatusLineCompatibility {
     static func probe(command: String, timeout: TimeInterval = 0.75) -> Bool {
         let input = Data("{\"session_id\":\"probe\",\"rate_limits\":null}\n\u{1b}[32mprobe\u{1b}[0m\n".utf8)
         let process = Process()
-        let stdin = Pipe()
-        let stdout = Pipe()
+        let stdin = Pipe().closingOnExec()
+        let stdout = Pipe().closingOnExec()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", command]
         process.standardInput = stdin
@@ -73,7 +73,7 @@ enum ClaudeStatusLineCompatibility {
     }
 
     private static func wait(for process: Process, until deadline: Date) -> Bool {
-        while process.isRunning {
+        while ChildExit.status(of: process) == nil {
             let remaining = deadline.timeIntervalSinceNow
             guard remaining > 0 else { return false }
             Thread.sleep(forTimeInterval: min(0.01, remaining))
@@ -139,8 +139,23 @@ enum ClaudeStatusLineCompatibility {
         return true
     }
 
+    /// Whether any live process is in the group. A leader that has exited stays in its group as a
+    /// zombie until `Process` reaps it, which can be late under load (#421), so zombies do not count.
+    /// An unreadable group table counts as live, failing closed.
     private static func processGroupExists(_ processGroup: pid_t) -> Bool {
-        kill(-processGroup, 0) == 0 || errno == EPERM
+        guard kill(-processGroup, 0) == 0 || errno == EPERM else { return false }
+        return hasLiveMember(processGroup) ?? true
+    }
+
+    private static func hasLiveMember(_ processGroup: pid_t) -> Bool? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PGRP, processGroup]
+        var size = 0
+        guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0 else { return nil }
+        // Room for members that join between the two calls.
+        size += 8 * MemoryLayout<kinfo_proc>.stride
+        var members = [kinfo_proc](repeating: kinfo_proc(), count: size / MemoryLayout<kinfo_proc>.stride)
+        guard sysctl(&mib, u_int(mib.count), &members, &size, nil, 0) == 0 else { return nil }
+        return members.prefix(size / MemoryLayout<kinfo_proc>.stride).contains { $0.kp_proc.p_stat != SZOMB }
     }
 
     /// The processes below `root`, from the kernel's table (#303) in `ps -axo pid=,ppid=` form; nil when

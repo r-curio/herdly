@@ -424,6 +424,22 @@ codex: current (v8) (/home/.codex/herdr-agent-state.sh)
     #expect(HerdrSubprocess.run(executable: "/bin/sh", arguments: ["-c", "printf 0123456789"], timeout: 20, limit: 5)
             == .failure(.malformedReply))
     #expect(HerdrSubprocess.run(executable: "/bin/sh", arguments: ["-c", "printf ok"], timeout: 20, limit: 5) == .success("ok"))
+    #expect(HerdrSubprocess.run(executable: "/nonexistent/herdr", arguments: [], timeout: 20, limit: 5)
+            == .failure(.herdrNotFound))
+}
+
+// The runner watches the child on the calling thread (#421): output past the limit ends the run at
+// once, even from a child that would never exit, and a descendant left holding stdout open is
+// killed with the group at the deadline.
+@Test func herdrSubprocessEndsAnEndlessOrLingeringChildWithoutWaitingOnIt() {
+    var started = DispatchTime.now().uptimeNanoseconds
+    #expect(HerdrSubprocess.run(executable: "/usr/bin/yes", arguments: [], timeout: 20, limit: 5) == .failure(.malformedReply))
+    #expect(Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000_000 < 10)
+
+    started = DispatchTime.now().uptimeNanoseconds
+    #expect(HerdrSubprocess.run(executable: "/bin/sh", arguments: ["-c", "sleep 30 & printf ok"], timeout: 0.5, limit: 5)
+            == .failure(.timeout))
+    #expect(Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000_000 < 10)
 }
 
 @Test func herdrClientCountAndAncestryComeFromTheVerdict() throws {

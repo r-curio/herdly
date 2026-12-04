@@ -5,9 +5,14 @@ import Foundation
 /// detection adds usage therefore waits for it instead of interleaving with it. Each body reads the
 /// files it changes when its turn comes, and the installer refuses settings that changed since its
 /// plan was read, so a change queued behind another never writes from stale bytes. Bodies are
-/// synchronous, so nothing else runs on this actor until one returns.
+/// synchronous, so nothing else runs on this actor until one returns. They block on file I/O, so the
+/// actor runs on its own serial queue rather than on the shared Swift concurrency pool (#421).
 actor ClaudeSetupWrites {
     static let shared = ClaudeSetupWrites()
+
+    private let queue = DispatchSerialQueue(label: "Herdly.ClaudeSetupWrites")
+
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     func run<T: Sendable>(_ body: @Sendable () throws -> T) rethrows -> T {
         try body()

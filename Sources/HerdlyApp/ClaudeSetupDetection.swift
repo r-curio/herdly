@@ -66,9 +66,13 @@ enum ClaudeSetupDetection {
 
     /// Usage limits are always on for every folder (#481, A4): the plan wraps an existing status line
     /// when the compatibility probe passes and otherwise leaves it byte-identical, reading usage unavailable.
+    /// `statusLineProbe` runs that probe on the existing command; tests whose subject is not the probe
+    /// give it a longer budget, since starting a process can take seconds on a loaded machine.
     static func setupSnapshot(root: URL, applicationSupport: URL, capabilities: ClaudeCapabilities,
                               inventoryStatus: ActiveSessionStatus? = nil,
-                              titleSettingRequired titleRequired: Bool = ClaudeSetupDetection.titleSettingRequired()) -> Snapshot {
+                              titleSettingRequired titleRequired: Bool = ClaudeSetupDetection.titleSettingRequired(),
+                              statusLineProbe: (String) -> Bool = { ClaudeStatusLineCompatibility.probe(command: $0) })
+        -> Snapshot {
         let usageEnabled = true
         let roots = setupRoots(configDirectory: root, applicationSupport: applicationSupport)
         let manager = FileManager.default
@@ -88,7 +92,8 @@ enum ClaudeSetupDetection {
         } else if installRecordExists && !installRecordPresent {
             plannerPlan = nil
         } else {
-            let statusLineCompatible = statusLineCompatibility(settings: settings, usageEnabled: usageEnabled)
+            let statusLineCompatible = statusLineCompatibility(settings: settings, usageEnabled: usageEnabled,
+                                                               probe: statusLineProbe)
             plannerPlan = ClaudeSetupPlanner.plan(capabilities: capabilities, settings: settings,
                                                   helperPath: roots.helperURL, eventsPath: roots.eventsDirectory,
                                                   sourceScope: root,
@@ -156,11 +161,11 @@ enum ClaudeSetupDetection {
         return await writes.run { makeInstaller().upgradeUsage(plan, roots: roots, capabilities: capabilities) }
     }
 
-    private static func statusLineCompatibility(settings: Data, usageEnabled: Bool) -> Bool? {
+    private static func statusLineCompatibility(settings: Data, usageEnabled: Bool, probe: (String) -> Bool) -> Bool? {
         guard usageEnabled, let object = try? JSONSerialization.jsonObject(with: settings) as? [String: Any],
               let command = ClaudeStatusLineBridge.statusLineCommand(object["statusLine"]),
               !ClaudeStatusLineBridge.isBridgeCommand(command) else { return nil }
-        return ClaudeStatusLineCompatibility.probe(command: command)
+        return probe(command)
     }
 
     static func activeSessionsStatus(root: URL, capabilities: ClaudeCapabilities,
@@ -333,7 +338,7 @@ enum ClaudeSetupDetection {
 
     static func runBounded(_ url: URL, arguments: [String], environment: [String: String]? = nil,
                            timeout: TimeInterval = 2) -> (status: Int32, output: Data)? {
-        let process = Process(), output = Pipe()
+        let process = Process(), output = Pipe().closingOnExec()
         var buffer = Data()
         process.executableURL = url
         process.arguments = arguments
@@ -348,29 +353,28 @@ enum ClaudeSetupDetection {
         }
         output.fileHandleForWriting.closeFile()
         let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning && Date() < deadline {
+        // The exit is read from the kernel (`ChildExit`): `Process` can report it a minute late under load.
+        while ChildExit.status(of: process) == nil && Date() < deadline {
             _ = drain(descriptor, into: &buffer)
             Thread.sleep(forTimeInterval: 0.01)
         }
-        guard !process.isRunning else {
+        guard let status = ChildExit.status(of: process) else {
             process.terminate()
             let terminationDeadline = Date().addingTimeInterval(0.2)
-            while process.isRunning && Date() < terminationDeadline {
+            while ChildExit.status(of: process) == nil && Date() < terminationDeadline {
                 _ = drain(descriptor, into: &buffer)
                 Thread.sleep(forTimeInterval: 0.01)
             }
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            process.waitUntilExit()
+            if ChildExit.status(of: process) == nil { kill(process.processIdentifier, SIGKILL) }
             _ = drain(descriptor, into: &buffer)
             return nil
         }
-        process.waitUntilExit()
         let drainDeadline = Date().addingTimeInterval(0.02)
         while Date() < drainDeadline {
             if drain(descriptor, into: &buffer) { break }
             Thread.sleep(forTimeInterval: 0.005)
         }
-        return (process.terminationStatus, buffer)
+        return (status, buffer)
     }
 
     private static func atLeast(_ value: String?, _ minimum: String) -> Bool {
