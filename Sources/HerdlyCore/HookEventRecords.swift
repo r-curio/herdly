@@ -453,6 +453,10 @@ public enum HookEventRetention {
         // A completion stays while the call it completes is still on disk, so a reader never sees
         // a kept start without its end.
         for record in completions where record.closes.allSatisfy({ !keptToolStarts.contains(toolKey(record.session, $0)) }) {
+            // A subagent's batch that names no calls can be what resolved one of its requests (the Claude
+            // reader's `finishSubagentRequests`), so it stays while any of that subagent's calls does.
+            if record.event == "PostToolBatch", record.closes.isEmpty, let agent = record.agent,
+               keptAgentCalls.contains(agentKey(record.session, agent)) { continue }
             expired.append(record.url)
         }
 
