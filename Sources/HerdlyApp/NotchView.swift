@@ -628,7 +628,8 @@ private struct QuestionOptionButtonStyle: ButtonStyle {
 
 /// Viewed position and answer progress are independent; changing a step only navigates. Each step
 /// is a 2pt bar with its header beneath (10pt; the viewed one semibold ink), and an answered step's
-/// answer beneath that in text gray ("sent: 1 · JSON lines" for a typed key).
+/// answer beneath that in text gray ("sent: 1 · JSON lines" for a typed key). The steps sit side by
+/// side whenever their headers fit; a long answer truncates in its column rather than stacking them.
 struct QuestionStepRail: View {
     let steps: [QuestionSteps.Step]
     let show: (Int) -> Void
@@ -656,8 +657,12 @@ struct QuestionStepRail: View {
                     .fixedSize(horizontal: inline, vertical: !inline)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let summary = step.summary {
+                    // `ViewThatFits` measures ideal widths, so an untruncated answer would push the
+                    // whole rail into the stacked layout. Inline, the answer asks for no width and
+                    // truncates to its column; only the headers decide whether the rail fits.
                     Text(summary).font(QuestionCardStyle.font(10)).foregroundStyle(NotchStyle.text)
                         .lineLimit(1).truncationMode(.tail)
+                        .frame(minWidth: 0, idealWidth: inline ? 0 : nil, maxWidth: .infinity, alignment: .leading)
                 }
             }
             .contentShape(Rectangle())
