@@ -191,9 +191,10 @@ public enum ReminderReader {
     /// A scan reads at most the window's records and as many again looked back through for session
     /// ends, and drops what it no longer reads (`DecodedHookRecords`). The bound leaves a window of
     /// headroom above that: a record arriving while a scan holds its full two windows must not reach
-    /// the backstop, which starts the directory over and decodes everything again. Internal rather
-    /// than private only so tests can count what it decodes and holds.
-    static let decodedHooks = DecodedHookRecords<Hook>(maximumEntries: 3 * HookEventListing.maximumRecords)
+    /// the backstop, which starts the directory over and decodes everything again. Tests that count
+    /// what it decodes and holds pass their own instance to `scan`: this one is shared by every
+    /// scan in the process, and past its directory bound it starts over, counts included.
+    private static let decodedHooks = DecodedHookRecords<Hook>(maximumEntries: 3 * HookEventListing.maximumRecords)
 
     private static func bounded(_ url: URL, limit: Int) -> Data? {
         guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
@@ -525,6 +526,23 @@ public enum ReminderReader {
                             lastSeenHosts: [UUID: TerminalHost] = [:],
                             rolloutCache: RolloutCache = RolloutCache(),
                             hookCache: HookFileCache = HookFileCache()) -> ReminderScan {
+        scan(events: events, rollouts: rollouts, ghostty: ghostty, knownCLISessions: knownCLISessions,
+             daemonThreads: daemonThreads, rememberedDaemonCLISessions: rememberedDaemonCLISessions,
+             herdrTitles: herdrTitles, otherHosts: otherHosts, ghosttyOn: ghosttyOn, lastSeenHosts: lastSeenHosts,
+             rolloutCache: rolloutCache, hookCache: hookCache, decodedHooks: decodedHooks)
+    }
+
+    /// `scan`, keeping decoded hook records in `decodedHooks` rather than the process-wide cache, so a
+    /// test can count what its own scans decode and hold.
+    static func scan(events: URL, rollouts: URL, ghostty: GhosttyInventory? = nil,
+                     knownCLISessions: Set<UUID> = [], daemonThreads: Set<UUID> = [],
+                     rememberedDaemonCLISessions: Set<UUID> = [],
+                     herdrTitles: HerdrPaneTitles = .notInUse,
+                     otherHosts: [TerminalHost: TerminalHostTitles] = [:], ghosttyOn: Bool = true,
+                     lastSeenHosts: [UUID: TerminalHost] = [:],
+                     rolloutCache: RolloutCache = RolloutCache(),
+                     hookCache: HookFileCache = HookFileCache(),
+                     decodedHooks: DecodedHookRecords<Hook>) -> ReminderScan {
         let cliTitles = ghostty?.titles ?? []
         // The titles herdr's panes show, and whether a session lacking a Ghostty tab may end: not
         // while herdr may show its title on a pane Herdly cannot read.

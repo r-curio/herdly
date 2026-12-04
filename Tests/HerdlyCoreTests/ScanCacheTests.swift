@@ -268,6 +268,9 @@ private func runningPrompts(_ scan: ClaudeObservationScan) -> [String: String] {
 @Test func reminderScanDecodesAHookRecordOnceAndAgainOnlyWhenItsBytesChange() throws {
     let root = try temporaryDirectory(), rollouts = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: rollouts) }
+    // Its own cache: the shared one is scanned by tests running in parallel and starts over past its
+    // directory bound, counts included.
+    let decoded = DecodedHookRecords<ReminderReader.Hook>(maximumEntries: 3 * HookEventListing.maximumRecords)
     let ended = UUID(), live = UUID(), unreadable = UUID()
     func record(_ session: UUID, _ event: String, at time: String) -> Data {
         Data("{\"session_id\":\"\(session.uuidString)\",\"hook_event_name\":\"\(event)\",\"received_at\":\"\(time)\"}".utf8)
@@ -279,13 +282,13 @@ private func runningPrompts(_ scan: ClaudeObservationScan) -> [String: String] {
     try record(live, "SessionStart", at: "2026-01-01T00:00:01Z").write(to: root.appendingPathComponent("b.json"))
     try record(unreadable, "SessionEnd", at: "sometime").write(to: root.appendingPathComponent("c.json"))
     try Data("not json".utf8).write(to: root.appendingPathComponent("d.json"))
-    func decodes() -> Int { ReminderReader.decodedHooks.decodes(in: root) }
+    func decodes() -> Int { decoded.decodes(in: root) }
 
     var cache = HookFileCache()
     /// A scan with the kept file cache, checked against one that reads every file again.
     func scan(_ comment: Comment, sourceLocation: SourceLocation = #_sourceLocation) -> ReminderScan {
-        let warm = ReminderReader.scan(events: root, rollouts: rollouts, hookCache: cache)
-        let cold = ReminderReader.scan(events: root, rollouts: rollouts)
+        let warm = ReminderReader.scan(events: root, rollouts: rollouts, hookCache: cache, decodedHooks: decoded)
+        let cold = ReminderReader.scan(events: root, rollouts: rollouts, decodedHooks: decoded)
         #expect(warm.sessionEnds == cold.sessionEnds, comment, sourceLocation: sourceLocation)
         #expect(warm.endedSessions == cold.endedSessions, comment, sourceLocation: sourceLocation)
         #expect(String(describing: warm.cliEvents) == String(describing: cold.cliEvents), comment, sourceLocation: sourceLocation)
@@ -311,10 +314,10 @@ private func runningPrompts(_ scan: ClaudeObservationScan) -> [String: String] {
     // Rewritten in place under the same stamp: the file cache still holds the old bytes, as it did
     // before decoded records were kept, and a scan that reads the file again decodes the new ones.
     try overwriteKeepingStamp(end, with: String(decoding: record(ended, "SessionEnd", at: "2026-01-01T00:00:09.500Z"), as: UTF8.self))
-    #expect(ReminderReader.scan(events: root, rollouts: rollouts, hookCache: cache).sessionEnds
+    #expect(ReminderReader.scan(events: root, rollouts: rollouts, hookCache: cache, decodedHooks: decoded).sessionEnds
         == [ended: try time("2026-01-01T00:00:07.500Z")])
     #expect(decodes() == 7)
-    #expect(ReminderReader.scan(events: root, rollouts: rollouts).sessionEnds == [ended: try time("2026-01-01T00:00:09.500Z")])
+    #expect(ReminderReader.scan(events: root, rollouts: rollouts, decodedHooks: decoded).sessionEnds == [ended: try time("2026-01-01T00:00:09.500Z")])
     #expect(decodes() == 8)
 
     // The record whose time could not be read becomes readable, and the first session's end is removed.
@@ -328,26 +331,29 @@ private func runningPrompts(_ scan: ClaudeObservationScan) -> [String: String] {
 @Test func decodedHookRecordsAreDroppedOnceAScanNoLongerListsThem() throws {
     let root = try temporaryDirectory(), rollouts = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: rollouts) }
+    // Its own cache: the shared one is scanned by tests running in parallel and starts over past its
+    // directory bound, counts included.
+    let decoded = DecodedHookRecords<ReminderReader.Hook>(maximumEntries: 3 * HookEventListing.maximumRecords)
     let session = UUID()
     func write(_ name: String, _ event: String) throws {
         let record: [String: String] = ["session_id": session.uuidString, "hook_event_name": event, "received_at": "2026-01-01T00:00:00Z"]
         try JSONSerialization.data(withJSONObject: record).write(to: root.appendingPathComponent(name), options: .atomic)
     }
-    func kept() -> Int { ReminderReader.decodedHooks.count(in: root) }
+    func kept() -> Int { decoded.count(in: root) }
     try write("a.json", "SessionStart")
     try write("b.json", "UserPromptSubmit")
     try write("c.json", "Stop")
-    _ = ReminderReader.scan(events: root, rollouts: rollouts)
+    _ = ReminderReader.scan(events: root, rollouts: rollouts, decodedHooks: decoded)
     #expect(kept() == 3)
     // A pruned record leaves with the scan that no longer lists it; the others are not decoded again.
     try FileManager.default.removeItem(at: root.appendingPathComponent("b.json"))
-    let decodes = ReminderReader.decodedHooks.decodes(in: root)
-    _ = ReminderReader.scan(events: root, rollouts: rollouts)
+    let decodes = decoded.decodes(in: root)
+    _ = ReminderReader.scan(events: root, rollouts: rollouts, decodedHooks: decoded)
     #expect(kept() == 2)
-    #expect(ReminderReader.decodedHooks.decodes(in: root) == decodes)
+    #expect(decoded.decodes(in: root) == decodes)
     // A directory that can no longer be read keeps nothing.
     try FileManager.default.removeItem(at: root)
-    _ = ReminderReader.scan(events: root, rollouts: rollouts)
+    _ = ReminderReader.scan(events: root, rollouts: rollouts, decodedHooks: decoded)
     #expect(kept() == 0)
 }
 
