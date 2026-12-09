@@ -1,5 +1,6 @@
 #!/bin/sh
-# Package output/Herdly.app into a distributable zip with a checksum and a build manifest.
+# Package output/Herdly.app into a distributable zip and disk image with checksums and a build
+# manifest.
 #
 #   sh scripts/package-app.sh                       # ad-hoc signed, labelled unsigned-dev
 #   HERDLY_SIGNING_IDENTITY="Developer ID Application: Name (TEAMID)" sh scripts/package-app.sh
@@ -87,7 +88,8 @@ fi
 # 5. Gatekeeper assessment is recorded, not required: an ad-hoc build is expected to be rejected.
 if spctl --assess --type execute --verbose=2 "$app" >/dev/null 2>&1; then gatekeeper=accepted; else gatekeeper=rejected; fi
 
-# 6. Zip, checksum, manifest.
+# 6. Zip, disk image, checksums, manifest. The disk image is signed and notarized like the app
+#    (scripts/make-dmg.sh), which is a second notarytool submission.
 mkdir -p "$dist"
 name="Herdly-${HERDLY_VERSION}+${HERDLY_BUILD}-${label}"
 zip="$dist/$name.zip"
@@ -95,6 +97,11 @@ rm -f "$zip" "$zip.sha256"
 ditto -c -k --keepParent "$app" "$zip"
 (cd "$dist" && shasum -a 256 "$name.zip" > "$name.zip.sha256")
 checksum=$(cut -d' ' -f1 "$zip.sha256")
+dmg="$dist/$name.dmg"
+rm -f "$dmg" "$dmg.sha256"
+HERDLY_SIGNING_IDENTITY="$identity" HERDLY_NOTARY_PROFILE="$notary_profile" sh scripts/make-dmg.sh "$app" "$dmg"
+(cd "$dist" && shasum -a 256 "$name.dmg" > "$name.dmg.sha256")
+dmg_checksum=$(cut -d' ' -f1 "$dmg.sha256")
 app_sha=$(shasum -a 256 "$app/Contents/MacOS/Herdly" | cut -d' ' -f1)
 helper_sha=$(shasum -a 256 "$app/Contents/Helpers/HerdlyHook" | cut -d' ' -f1)
 swift_version=$(swift --version 2>&1 | head -n 1)
@@ -106,6 +113,8 @@ cat > "$dist/$name.manifest.json" <<JSON
 {
   "artifact": "$name.zip",
   "sha256": "$checksum",
+  "disk_image": "$name.dmg",
+  "disk_image_sha256": "$dmg_checksum",
   "version": "$HERDLY_VERSION",
   "build": "$HERDLY_BUILD",
   "commit": "$commit",
@@ -130,5 +139,6 @@ JSON
 
 printf '\nPackaged %s\n' "$zip"
 printf 'SHA-256  %s\n' "$checksum"
+printf 'Image    %s\nSHA-256  %s\n' "$dmg" "$dmg_checksum"
 printf 'Signing  %s (%s); notarized: %s; Gatekeeper: %s\n' "$signing" "$label" "$notarized" "$gatekeeper"
 printf 'Manifest %s\n' "$dist/$name.manifest.json"
