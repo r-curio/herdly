@@ -3761,6 +3761,21 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     }
 }
 
+/// Copies settings saved under the pre-launch bundle identifier into this one, once (#420). It runs
+/// before `Companion` reads any setting, on every kind of launch: `Companion` itself writes resolved
+/// defaults (card open time, response length) even during the smoke test, and those would otherwise
+/// land first and keep the user's saved values from being copied. A build still using the former
+/// identifier has nothing to copy.
+func carryOverPrototypePreferences() {
+    guard let domain = Bundle.main.bundleIdentifier, domain != PreferenceCarryOver.formerDomain else { return }
+    let defaults = UserDefaults.standard
+    guard let values = PreferenceCarryOver.values(
+        former: defaults.persistentDomain(forName: PreferenceCarryOver.formerDomain),
+        current: defaults.persistentDomain(forName: domain) ?? [:]) else { return }
+    for (key, value) in values { defaults.set(value, forKey: key) }
+}
+
+carryOverPrototypePreferences()
 let app = NSApplication.shared
 let companion = Companion()
 app.setActivationPolicy(.accessory)
