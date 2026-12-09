@@ -27,13 +27,14 @@ swift test
 sh scripts/package-app.sh
 ```
 
-`package-app.sh` builds `output/Herdly.app` with `scripts/build-app.sh`, lints its property list, runs the bundled helper's self-test, signs it, verifies the signature, then writes three files to `output/dist/`:
+`package-app.sh` builds `output/Herdly.app` with `scripts/build-app.sh`, lints its property list, runs the bundled helper's self-test, signs it, verifies the signature, then writes five files to `output/dist/`:
 
 - `Herdly-<version>+<build>-<label>.zip`, the app bundle;
-- `Herdly-<version>+<build>-<label>.zip.sha256`, its checksum, checkable with `shasum -a 256 -c`;
-- `Herdly-<version>+<build>-<label>.manifest.json`, the commit, toolchain, host macOS, signing mode, Gatekeeper result, and per-executable hashes.
+- `Herdly-<version>+<build>-<label>.dmg`, a disk image holding the app beside a link to `/Applications`, made by `scripts/make-dmg.sh`; it is signed and notarized with the same identity and profile as the app;
+- `Herdly-<version>+<build>-<label>.zip.sha256` and `.dmg.sha256`, their checksums, checkable with `shasum -a 256 -c`;
+- `Herdly-<version>+<build>-<label>.manifest.json`, the commit, toolchain, host macOS, signing mode, Gatekeeper result, per-executable hashes, and both checksums.
 
-The build number is the commit count on the checked-out branch, so two people building the same commit get the same bundle version. The CI workflow ([.github/workflows/macos.yml](../.github/workflows/macos.yml)) runs the same script on a clean `macos-15` runner, smoke-tests the packaged app, prints the checksum, and uploads the zip, checksum and manifest as the `Herdly-unsigned-dev` artifact. CI is optional; a local clean-checkout package with its smoke check, helper self-test and checksum is the required evidence.
+The build number is the commit count on the checked-out branch, so two people building the same commit get the same bundle version. The CI workflow ([.github/workflows/macos.yml](../.github/workflows/macos.yml)) runs the same script on a clean `macos-15` runner, smoke-tests the packaged app, prints the checksum, and uploads the zip, disk image, checksums and manifest as the `Herdly-unsigned-dev` artifact. CI is optional; a local clean-checkout package with its smoke check, helper self-test and checksum is the required evidence.
 
 A mixed-source release-candidate package was built and passed these automated checks (raw lab record not kept in the repo). Integrated live behavior has not been checked on that artifact.
 
@@ -60,19 +61,19 @@ To notarize as well, store an App Store Connect API key or Apple ID once with `x
 HERDLY_SIGNING_IDENTITY="Developer ID Application: Name (TEAMID)" HERDLY_NOTARY_PROFILE=<profile> sh scripts/package-app.sh
 ```
 
-The script refuses to notarize with anything other than a Developer ID Application identity and fails, rather than relabels, when the submission is not accepted. The first `notarized` build, 0.1.0+643, was produced on 2026-12-07 and is recorded in [MVP acceptance](mvp-acceptance.md); it has not been published.
+The script refuses to notarize with anything other than a Developer ID Application identity and fails, rather than relabels, when the submission is not accepted. A notarized package makes two submissions, the app and then the disk image, so it waits for Apple twice. The first `notarized` build, 0.1.0+643, was produced on 2026-12-07 and is recorded in [MVP acceptance](mvp-acceptance.md); it has not been published.
 
 ## Install
 
 ### Get a build
 
 - [GitHub Releases](https://github.com/r-curio/herdly/releases) will carry `notarized` builds. There is no current Herdly release yet, so build from source as [above](#build-from-a-clean-checkout).
-- Each CI run uploads the `Herdly-unsigned-dev` artifact (zip, checksum and manifest) to its run page. Downloading it requires signing in to GitHub.
+- Each CI run uploads the `Herdly-unsigned-dev` artifact (zip, disk image, checksums and manifest) to its run page. Downloading it requires signing in to GitHub.
 
 ### Install the app
 
-1. Check the checksum: `shasum -a 256 -c Herdly-<version>+<build>-<label>.zip.sha256`.
-2. Unzip and move `Herdly.app` to `/Applications` or `~/Applications`. Herdly does not install itself or add a login item unless you explicitly turn on **Launch at login**. Connect Codex copies the helper out of the bundle (see below), so moving or replacing the app later does not break an existing Codex connection. macOS owns login-item registration separately; after moving or replacing the app, open Herdly's General settings and check the status macOS reports.
+1. Check the checksum: `shasum -a 256 -c Herdly-<version>+<build>-<label>.dmg.sha256` (or `.zip.sha256` for the zip).
+2. Open the disk image and drag `Herdly.app` onto the Applications link, or unzip the zip and move `Herdly.app` to `/Applications` or `~/Applications`. Herdly does not install itself or add a login item unless you explicitly turn on **Launch at login**. Connect Codex copies the helper out of the bundle (see below), so moving or replacing the app later does not break an existing Codex connection. macOS owns login-item registration separately; after moving or replacing the app, open Herdly's General settings and check the status macOS reports.
 3. For an `unsigned-dev` or `dev-signed` build, the first open is refused by Gatekeeper. Open **System Settings › Privacy & Security**, scroll to the message about Herdly, and choose **Open Anyway**, or run `xattr -d com.apple.quarantine /Applications/Herdly.app` and open it again. A `notarized` build opens directly.
 4. Herdly launches as a menu-bar app, its status item the Herdly mark, with no Dock icon, and opens its Settings window because no setup exists yet.
 
