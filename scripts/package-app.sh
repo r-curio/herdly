@@ -39,7 +39,10 @@ done
 [ -f "$app/Contents/Resources/ITerm2.js" ] || fail "missing Contents/Resources/ITerm2.js"
 [ -f "$app/Contents/Resources/TerminalApp.js" ] || fail "missing Contents/Resources/TerminalApp.js"
 for font in JetBrainsMono-Regular.ttf JetBrainsMono-SemiBold.ttf OFL.txt; do
-    [ -f "$app/Contents/Resources/Herdly_HerdlyApp.bundle/Fonts/$font" ] || fail "missing question font resource $font"
+    # Older SwiftPM copies resources flat into the bundle; newer toolchains use Contents/Resources.
+    [ -f "$app/Contents/Resources/Herdly_HerdlyApp.bundle/Fonts/$font" ] \
+        || [ -f "$app/Contents/Resources/Herdly_HerdlyApp.bundle/Contents/Resources/Fonts/$font" ] \
+        || fail "missing question font resource $font"
 done
 "$app/Contents/Helpers/HerdlyHook" --self-test || fail "HerdlyHook --self-test failed"
 
