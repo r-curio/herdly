@@ -9,7 +9,7 @@ Herdly relays approval decisions and question answers to local Codex and Claude 
 
 ## Supported versions
 
-Only the latest [GitHub release](https://github.com/r-curio/herdly/releases) is supported. No release is Developer ID signed or notarized yet; builds are ad-hoc signed.
+Only the latest [GitHub release](https://github.com/r-curio/herdly/releases) is supported. Releases are Developer ID signed and notarized; builds from source and CI artifacts are ad-hoc signed.
 
 ## Reporting a vulnerability
 

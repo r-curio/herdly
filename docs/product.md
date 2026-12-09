@@ -57,7 +57,7 @@ Undecided product facts: exact Codex desktop conversation focus; split panes in 
 
 - The name is Herdly and is final.
 - The mark is the crook h, a lowercase h whose ascender curls into a shepherd's crook ([master SVG](brand/herdly-crook-h.svg)), chosen 2026-11-24. The menu bar status item draws it as a template image, and the app icon ("Night Pasture", chosen 2026-11-24) is the mark in white cooling to light grey on a black macOS icon tile lit from the top, with a glass rim, fine grain and a faint dot grid fading down the field ([master SVG](brand/herdly-app-icon.svg)), built by `scripts/build-app.sh` from the same drawing code. Herdly is a menu bar app, so the icon shows in Finder, Spotlight, Login Items and permission prompts rather than the Dock. The wordmark is "herdly" set in the mark's own monoline: its h is the crook h, and the other letters share its 32-unit stroke, round caps and 40-unit curves ([black](brand/herdly-wordmark.svg), [white](brand/herdly-wordmark-white.svg)). The completion sound is a user-chosen macOS system sound.
-- Builds are ad-hoc signed by `scripts/build-app.sh` and published on GitHub Releases when available. Developer ID signing and notarization are not done yet. There is no App Store distribution.
+- Releases are Developer ID signed and notarized by `scripts/package-app.sh` and published on GitHub Releases; none has been published yet. Builds from source (`scripts/build-app.sh`) and CI artifacts are ad-hoc signed. There is no App Store distribution.
 
 ## Evidence on Hand
 

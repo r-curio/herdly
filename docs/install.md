@@ -60,13 +60,13 @@ To notarize as well, store an App Store Connect API key or Apple ID once with `x
 HERDLY_SIGNING_IDENTITY="Developer ID Application: Name (TEAMID)" HERDLY_NOTARY_PROFILE=<profile> sh scripts/package-app.sh
 ```
 
-The script refuses to notarize with anything other than a Developer ID Application identity and fails, rather than relabels, when the submission is not accepted. No signed or notarized build has been published yet; the recorded artifacts in [MVP acceptance](mvp-acceptance.md) are `unsigned-dev` and `dev-signed`.
+The script refuses to notarize with anything other than a Developer ID Application identity and fails, rather than relabels, when the submission is not accepted. The first `notarized` build, 0.1.0+643, was produced on 2026-12-07 and is recorded in [MVP acceptance](mvp-acceptance.md); it has not been published.
 
 ## Install
 
 ### Get a build
 
-- [GitHub Releases](https://github.com/r-curio/herdly/releases) will carry ad-hoc signed builds. There is no current Herdly release yet, so build from source as [above](#build-from-a-clean-checkout).
+- [GitHub Releases](https://github.com/r-curio/herdly/releases) will carry `notarized` builds. There is no current Herdly release yet, so build from source as [above](#build-from-a-clean-checkout).
 - Each CI run uploads the `Herdly-unsigned-dev` artifact (zip, checksum and manifest) to its run page. Downloading it requires signing in to GitHub.
 
 ### Install the app
