@@ -112,7 +112,7 @@ cat > "$dist/$name.manifest.json" <<JSON
   "signing_identity": "$(printf '%s' "$identity" | sed 's/"/\\"/g')",
   "notarized": $notarized,
   "gatekeeper_assessment": "$gatekeeper",
-  "bundle_identifier": "dev.rcurio.herdly.prototype",
+  "bundle_identifier": "dev.rcurio.herdly",
   "minimum_macos": "14.0",
   "host_macos": "$macos_version",
   "xcode": "$xcode_version",
