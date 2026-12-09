@@ -1,6 +1,6 @@
 # MVP acceptance — issue #13
 
-Status: **packaging complete; live acceptance pass not yet run.** This page separates what has been proven by automated checks, what has been proven by earlier human walkthroughs on unpackaged builds, and what the operator still has to run against the packaged app before the MVP can be called verified. Nothing below is checked off on the strength of source inspection.
+Status: **packaging complete, including a notarized build; live acceptance pass not yet run.** This page separates what has been proven by automated checks, what has been proven by earlier human walkthroughs on unpackaged builds, and what the operator still has to run against the packaged app before the MVP can be called verified. Nothing below is checked off on the strength of source inspection.
 
 Install, permissions, supported versions and removal are in [install.md](install.md).
 
@@ -17,7 +17,7 @@ Recorded from a clean `main` checkout at the commit named in the manifest `scrip
 | Issue #88 candidate package (clean source commit `63ce63e`) | `Herdly-0.1.0+400-unsigned-dev.zip`, SHA-256 `adf8ae1e4895d6fa7470afa7b9c0d4af5c54adfb5b703fa62a91bda861752f43`; full `swift test` (670 tests), packaged smoke, helper self-test, checksum, and signature verification passed. Full record not kept in the repo. |
 | Round trip of the artifact | Zip extracted to a scratch directory; `shasum -a 256 -c` OK; extracted bundle's signature verifies; extracted helper self-test passes. |
 | Identity signing path | Run once with an `Apple Development: … (<team id>)` identity. Signs with hardened runtime and the Apple Events entitlement and labels the result `dev-signed`. This is not a Developer ID identity, so Gatekeeper still rejects it and it is not a release artifact. |
-| Notarization | Not run: no Developer ID identity or notarytool profile is available. The script refuses to notarize with any other identity. |
+| Notarization (2026-12-07) | `Herdly-0.1.0+643-notarized.zip`, SHA-256 `cf71fe41d661f2056eb85644bb3f2df0d7e80be66194e2e20a1ef4230e766be4`, signed with a Developer ID Application identity, accepted by notarytool and stapled. On the extracted bundle, `stapler validate` passes and `spctl -a -vv` reports `accepted`, `source=Notarized Developer ID`. Built from commit `b4d2bb6` with uncommitted changes, so it is not reproducible from a commit, and it carries the bundle identifier `dev.rcurio.herdly.prototype`. It is not a release candidate. |
 | CI (`.github/workflows/macos.yml`, optional) | Not required for acceptance; local checks above are the gate. Runs test, package, `Herdly --smoke-test` on the packaged app, prints the checksum, uploads the zip, checksum and manifest as the `Herdly-unsigned-dev` artifact on a clean `macos-15` runner. First run on the packaging PR: [run 34806216904](https://github.com/r-curio/herdly/actions/runs/34806216904), all steps green on macOS 15.7.9, artifact `Herdly-0.1.0+94-unsigned-dev.zip` (built from the PR merge commit `1ed3034`), SHA-256 `a8e34afaec89f9524e22ade02678aaef847eff1b3f59c52166d45306c636e6d0`. |
 
 Existing automated coverage that the packaged binary carries unchanged: desktop lifecycle replay, attention queue ordering, approval receipt binding and resolution, restart recovery from snapshot and hook records, notch placement geometry, user-input requests, thread names, desktop read state, and setup plan/undo (`Tests/HerdlyCoreTests`).
@@ -41,7 +41,7 @@ Run this on the packaged artifact after checking its checksum, and note its mani
 
 | # | Step | Expected | Result |
 | --- | --- | --- | --- |
-| I1 | `shasum -a 256 -c` on the zip, unzip, move to `/Applications`, open. | Gatekeeper refuses an `unsigned-dev` build once; Open Anyway launches it as a menu-bar app that opens its Settings window. | |
+| I1 | `shasum -a 256 -c` on the zip, unzip, move to `/Applications`, open. | A `notarized` build opens without a Gatekeeper warning (an `unsigned-dev` build is refused once and needs Open Anyway) and launches as a menu-bar app that opens its Settings window. | |
 | I2 | Before Configure Codex, copy `~/.codex/config.toml` and `~/.codex/hooks.json` aside. In **Settings → Agents**, choose the Codex row's **⋯ → Show Setup Changes…**. | Preview lists the versions from the requirements table as supported and shows every line it would add. | |
 | I3 | Turn on the Codex row's switch (runs Configure Codex). Diff both files against the copies. | Only the lines listed under "Connect Codex" in install.md were added; approval and sandbox settings unchanged. Helper present at `~/Library/Application Support/Herdly/HerdlyHook`. | |
 | I4 | Start a new `codex` session in Ghostty and answer Codex's trust prompt. | Herdly shows connected; the session's row appears with a session-id title. | |
@@ -136,7 +136,7 @@ These observations establish installed behavior only for the recorded artifact a
 ## 4. What this does and does not establish
 
 - The build and packaging route is reproducible and machine-checked; the artifact carries a checksum and a manifest naming the commit and toolchain. Reproducible means the same steps and version from the same commit, not byte-identical binaries: two local builds of unchanged app sources produced different `Contents/MacOS/Herdly` hashes while the helper's hash matched, so a checksum identifies one artifact rather than the commit.
-- The artifact is an ad-hoc signed development build. A signed or notarized release needs a Developer ID identity and has not been produced.
+- A Developer ID signed, notarized build has been produced, but not from a clean commit or with the final bundle identifier. The release candidate still has to be packaged from a clean commit and published.
 - Desktop session detection, approval handoff, Ghostty navigation, and restart recovery each have earlier live human evidence on unpackaged builds and automated evidence in the tests and labs, but the integrated pass in section 3 has **not** been run on the packaged app. Until every non-deferred line there is recorded as pass, the MVP is packaged, not verified.
 - Exact desktop task focus (D7) and split-pane targeting (G4 raises Ghostty instead) remain deferred by decision, not by omission.
 - The terminal hosts in section 3d ship one at a time; a host whose table has not passed keeps its switch hidden.

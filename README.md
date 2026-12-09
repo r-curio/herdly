@@ -15,7 +15,7 @@ A native macOS companion for local Codex and Claude Code sessions. Keep using yo
 
 ## Status
 
-Herdly is pre-release. Builds are ad-hoc signed and not notarized, so Gatekeeper refuses the first open until you allow it; see [Install](docs/install.md). What has been proven live, and what hasn't, is in [MVP acceptance](docs/mvp-acceptance.md).
+Herdly is pre-release. Release builds are signed with a Developer ID and notarized by Apple, so they open without a Gatekeeper warning; no release has been published yet. Builds from source and CI are ad-hoc signed, and Gatekeeper refuses their first open until you allow it; see [Install](docs/install.md). What has been proven live, and what hasn't, is in [MVP acceptance](docs/mvp-acceptance.md).
 
 ## What it covers
 
