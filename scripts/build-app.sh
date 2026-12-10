@@ -5,9 +5,9 @@ cd "$(dirname "$0")/.."
 HERDLY_VERSION="${HERDLY_VERSION:-0.1.0}"
 HERDLY_BUILD="${HERDLY_BUILD:-1}"
 # Where updates come from and the key they must be signed with (ADR 0029). The address is built into
-# every copy, so a shipped one must keep working. While it is empty, updates are off in every build.
+# every copy, so a shipped one must keep working. Setting it to nothing builds a copy without updates.
 # A fork that ships its own builds must change both.
-HERDLY_FEED_URL="${HERDLY_FEED_URL:-}"
+HERDLY_FEED_URL="${HERDLY_FEED_URL-https://getherdly.app/appcast.xml}"
 HERDLY_UPDATE_PUBLIC_KEY="${HERDLY_UPDATE_PUBLIC_KEY:-y+JXLQtiDIy1FEucWHcTnK2QdYcL8GNwcryBxj7s7AE=}"
 case "$HERDLY_FEED_URL" in
     "") feed_entry="" ;;

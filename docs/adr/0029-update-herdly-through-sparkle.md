@@ -16,14 +16,16 @@ Only a copy that macOS confirms is Herdly, signed with a Developer ID Applicatio
 
 ## Where updates come from
 
-- **Feed:** `appcast.xml` on the maintainer's own domain. The address is built into every copy, so it has to outlive any one host. **The domain is not set yet:** `HERDLY_FEED_URL` in `scripts/build-app.sh` is empty, which keeps updates off, and `package-app.sh` refuses to notarize without it.
+- **Feed:** `https://getherdly.app/appcast.xml`, on the maintainer's own domain (chosen 2026-12-10). The address is built into every copy, so it has to outlive any one host. `HERDLY_FEED_URL` in `scripts/build-app.sh` holds it, and `package-app.sh` refuses to notarize a build without a feed. Nothing is published there yet.
 - **Downloads:** the notarized disk image on the GitHub release. The feed only links to it.
 - **What the hosts see:** an ordinary download request with the Mac's IP address and the Herdly and Sparkle versions. Sparkle's system profile is off.
+
+If the feed can't be reached or is missing, a daily check shows nothing and Herdly tries again the next day. A manual check says "An error occurred in retrieving update information. Please try again later." Checked on 2026-12-10 with Sparkle 2.10.1 in a small test app against the feed address while it answered 404; not yet in a notarized Herdly.
 
 ## How updates are signed
 
 - **Apple:** Developer ID and notarization, as for any release.
-- **Sparkle:** an EdDSA key used only for Herdly. The public half is in `scripts/build-app.sh`. The private half is in the maintainer's login Keychain (account `dev.rcurio.herdly`) with an offline backup, never in the repository or CI.
+- **Sparkle:** an EdDSA key used only for Herdly. The public half is in `scripts/build-app.sh`. The private half is in the maintainer's login Keychain (account `dev.rcurio.herdly`), never in the repository or CI. An offline backup is required before the first release ([steps](../releasing.md#once-before-the-first-release)).
 - **Checked before anything is opened:** `SUVerifyUpdateBeforeExtraction` checks the image before extracting it. `SURequireSignedFeed` checks the feed and its release notes, so someone who takes over the website or the GitHub release can't offer an update of their own.
 
 If the private key is lost, Sparkle accepts a new key only from a disk image signed with the same Developer ID, and only after the signed feed has failed for 20 days. That is why updates ship as a disk image. Losing the key and the Developer ID certificate together would strand every installed copy.

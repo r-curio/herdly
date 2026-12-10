@@ -132,7 +132,7 @@ An update runs off the main thread with empty input, a five-minute limit, and it
 
 A `notarized` build checks for a new version once a day. When there is one, the menu item reads **Update to <version>**; choose it to read what changed and install. Nothing is downloaded or installed before that. To check yourself, choose **Check for Updates** in the menu. To stop the daily check, turn off **Settings › General › Updates › Check for updates daily**. Updating replaces only the app: your agents stay connected, and Herdly refreshes its own helper as described under [Connect Codex](#connect-codex).
 
-Builds from source, CI artifacts and other labels never check; replace them by hand. No release or update feed is published yet. How updates are hosted and signed is in [ADR 0029](adr/0029-update-herdly-through-sparkle.md), and the release steps are in [Releasing](releasing.md).
+Builds from source, CI artifacts and other labels never check; replace them by hand. No release is published yet, and neither is the update feed, `https://getherdly.app/appcast.xml`. How updates are hosted and signed is in [ADR 0029](adr/0029-update-herdly-through-sparkle.md), and the release steps are in [Releasing](releasing.md).
 
 ## Permissions macOS may ask for
 
@@ -169,7 +169,7 @@ Your agents talk to their own services as usual. Herdly itself connects only for
 
 | What | When | What is sent |
 | --- | --- | --- |
-| Update check | Once a day in a `notarized` build unless you turn it off, and when you choose Check for Updates | A download request to Herdly's update feed. The host sees your IP address and the Herdly and Sparkle versions. |
+| Update check | Once a day in a `notarized` build unless you turn it off, and when you choose Check for Updates | A download request to `getherdly.app`. The host sees your IP address and the Herdly and Sparkle versions. |
 | Update download | When you choose Install | A download request to GitHub. |
 | Send Feedback | When you press Send | Your note and screenshots, and the app details and diagnostics if their switches are on. The window shows the exact lines. See [Feedback relay](feedback-relay.md). |
 | Claude usage with your Claude login | While that switch is on in Settings › General › Usage | Your Claude access token, to Anthropic only. See [Claude usage](claude-usage.md). |
