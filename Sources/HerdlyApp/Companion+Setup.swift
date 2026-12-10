@@ -174,10 +174,7 @@ extension Companion {
             case .success(let status):
                 self.setupStatus = status
                 self.setupInstalled = false
-                if self.eventsPath == roots.eventsDirectory.path {
-                    self.eventsPath = ""
-                    UserDefaults.standard.removeObject(forKey: "approvalEventsPath")
-                }
+                self.forgetCodexEvents()
                 // The row reads Off with its switch off; Codex's own approval and sandbox settings are untouched.
                 self.setupMessage = ""
             case .failure(let message):
@@ -185,6 +182,13 @@ extension Companion {
                 self.refreshSetup()
             }
         }
+    }
+
+    /// Codex's setup is gone, so stop watching the events folder it delivered to.
+    func forgetCodexEvents() {
+        guard eventsPath == setupRoots.eventsDirectory.path else { return }
+        eventsPath = ""
+        UserDefaults.standard.removeObject(forKey: "approvalEventsPath")
     }
 
     /// What the open queue says while it is empty, from both setups' connection status. Preview

@@ -537,6 +537,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     /// True while onboarding waits for Connect: terminals aren't started, sessions aren't scanned, the
     /// Codex daemon isn't contacted and `gh` doesn't run (`releaseOnboardingHold`).
     var onboardingHold = false
+    /// True from the confirmed uninstall until it stops or Herdly quits (Uninstaller.swift, #527).
+    @Published var uninstalling = false
 
     private func claudeApprovalRootKey(sourceScope: String, events: URL, installationID: String) -> ClaudeApprovalRootKey {
         ClaudeApprovalRootKey(sourceScope: sourceScope,
@@ -893,7 +895,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     /// on it: each one checks the pause against the clock.
     private var notificationPauseEnd: Timer?
     private var panel: NotchPanel!
-    private var controls: NSWindow?
+    private(set) var controls: NSWindow?
     private lazy var feedback = FeedbackWindowController { [unowned self] in self.feedbackAppDetails() }
     private var controlsAnimationGeneration = 0
     private var controlsAnimatingOut = false
@@ -2009,6 +2011,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     }
 
     func refresh() {
+        guard !uninstalling else { return }
         // A result row's finished Open folds the panel back; collapsing refreshes on its own (#322).
         if settleRowOpenFold() { return }
         scanReminders()
@@ -2937,7 +2940,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
 
     /// Persists unacknowledged completions and acknowledgments atomically whenever they change.
     func saveCompletions() {
-        guard previewMode == nil else { return }
+        guard previewMode == nil, !uninstalling else { return }
         let snapshot = agentQueue.snapshot
         guard snapshot != savedSnapshot else { return }
         if AttentionSnapshotStore.save(snapshot, to: Companion.snapshotURL) { savedSnapshot = snapshot }
