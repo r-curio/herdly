@@ -4,6 +4,8 @@ Accepted with the user on 2026-10-07 (issue #103). Herdly sends every herdr API 
 
 Amended 2026-10-11 by [ADR 0014](0014-bind-multiplexer-panes-and-join-their-client-to-a-host-tab.md): the gate reads "herdr is enabled and any enabled host's inventory is known" in place of Ghostty controls, and the Ghostty-ancestry client check becomes ADR 0014's host-tab join.
 
+Amended 2026-12-10 by [ADR 0028](0028-use-a-chosen-terminal-only-when-the-fixed-locations-have-none.md) (issue #517): when the fixed locations have no `herdr`, Herdly may run the file the user chose, after ADR 0028's checks. It still never searches `PATH`.
+
 ## Rules
 
 - **Gate:** Herdly contacts herdr only while Ghostty controls are enabled and either at least one live Claude Code session's newest Herdly hook event carries `HERDR_PANE_ID`, or ADR 0012's Codex gate holds (a Ghostty inventory is known, a live Codex session exists or Codex's app-server daemon has loaded a terminal session, and the default socket passes the trust check below). Codex hook records never open the gate, because under the shared daemon their herdr fields belong to another pane. The hook helper records that variable and `HERDR_SOCKET_PATH`, and never contacts herdr itself.

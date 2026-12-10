@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import HerdlyCore
 
-/// WezTerm's command line (#240): `wezterm cli` from a fixed path, pinned to the one GUI socket that
+/// WezTerm's command line (#240): `wezterm cli` from `binary()`, pinned to the one GUI socket that
 /// passes the owner-only trust check, with a minimal environment. Called only while WezTerm's switch is
 /// on. Blocking: call off the main actor. Nothing here launches WezTerm (`--no-auto-start`), creates a
 /// pane, or sends text anywhere but the one pane id passed in. Rules are HerdlyCore's (`WezTerm.swift`).
@@ -11,8 +11,10 @@ enum WezTermNavigation {
     /// Most socket-directory entries looked at; a larger directory is unreadable rather than guessed.
     private static let maximumSocketEntries = 256
 
-    /// The first executable `wezterm` in its fixed locations; never `PATH`.
-    static func binary() -> String? {
+    /// `wezterm` from its fixed locations, else from the app the user chose, checked now (ADR 0028); never `PATH`.
+    static func binary() -> String? { TerminalLocator.shared.executable(.wezTerm) }
+
+    static func fixedBinary() -> String? {
         WezTermCLI.binaryCandidates(home: NSHomeDirectory()).first { path in
             var info = stat()
             return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG && access(path, X_OK) == 0

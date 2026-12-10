@@ -18,6 +18,8 @@ struct HerdrClient: Sendable {
         /// Seconds a subprocess may run before it is terminated.
         var subprocessTimeout: Double = 2
         var lsofPath = "/usr/sbin/lsof"
+        /// The file the user chose, checked now, for when `herdrDirectories` have none (ADR 0028).
+        var chosenExecutable: @Sendable () -> String? = { TerminalLocator.shared.chosenExecutable(.herdr) }
 
         init(home: URL = FileManager.default.homeDirectoryForCurrentUser, herdrDirectories: [URL]? = nil) {
             self.home = home
@@ -26,6 +28,12 @@ struct HerdrClient: Sendable {
                 URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true),
                 URL(fileURLWithPath: "/usr/local/bin", isDirectory: true),
             ]
+        }
+
+        /// The first executable `herdr` in the fixed directories.
+        func fixedExecutable() -> String? {
+            herdrDirectories.map { $0.appendingPathComponent("herdr").path }
+                .first { FileManager.default.isExecutableFile(atPath: $0) }
         }
 
         /// herdr's default JSON socket. Named sessions are not targeted (ADR 0008).
@@ -121,11 +129,9 @@ struct HerdrClient: Sendable {
 
     // MARK: - Subprocesses
 
-    /// The first executable `herdr` in the fixed directories.
+    /// The first executable `herdr` in the fixed directories, else the file the user chose.
     func herdrExecutable() -> String? {
-        configuration.herdrDirectories
-            .map { $0.appendingPathComponent("herdr").path }
-            .first { FileManager.default.isExecutableFile(atPath: $0) }
+        configuration.fixedExecutable() ?? configuration.chosenExecutable()
     }
 
     func integrationStatus() -> Result<HerdrIntegrationReport, HerdrUnavailableReason> {
@@ -329,6 +335,13 @@ enum HerdrSubprocess {
     /// blocked on a full pipe.
     @Sendable static func run(executable: String, arguments: [String], timeout: Double,
                               limit: Int) -> Result<String, HerdrUnavailableReason> {
+        run(executable: executable, arguments: arguments, timeout: timeout, limit: limit,
+            environment: ProcessInfo.processInfo.environment)
+    }
+
+    /// `run` with exactly `environment`.
+    static func run(executable: String, arguments: [String], timeout: Double, limit: Int,
+                    environment: [String: String]) -> Result<String, HerdrUnavailableReason> {
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0, min(timeout, 86_400)) * 1_000_000_000)
         var descriptors: [Int32] = [-1, -1]
         guard pipe(&descriptors) == 0 else { return .failure(.herdrNotFound) }
@@ -338,7 +351,7 @@ enum HerdrSubprocess {
         let output = descriptors[0]
         defer { close(output) }
         let spawned = AgentUpdateRunner.spawnGroup(executable: executable, arguments: arguments,
-                                                   environment: ProcessInfo.processInfo.environment,
+                                                   environment: environment,
                                                    stdout: descriptors[1], stderr: nil)
         close(descriptors[1])
         guard let pid = spawned else { return .failure(.herdrNotFound) }

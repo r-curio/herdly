@@ -2,13 +2,15 @@ import Darwin
 import Foundation
 import HerdlyCore
 
-/// Rex's command line: `rex` from a fixed path, pinned to the local server socket after the owner-only trust
+/// Rex's command line: `rex` from `binary()`, pinned to the local server socket after the owner-only trust
 /// check, with a minimal environment and `--autostart=false`. Called only while Rex's switch is on. Blocking:
 /// call off the main actor. Nothing here starts a server, creates a block, or writes anywhere but the one
 /// block passed in. Rules are HerdlyCore's (`Rex.swift`).
 enum RexNavigation {
-    /// The first executable `rex` in its fixed locations; never `PATH`.
-    static func binary() -> String? {
+    /// `rex` from its fixed locations, else from the app the user chose, checked now (ADR 0028); never `PATH`.
+    static func binary() -> String? { TerminalLocator.shared.executable(.rex) }
+
+    static func fixedBinary() -> String? {
         RexCLI.binaryCandidates(home: NSHomeDirectory()).first { path in
             var info = stat()
             return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG && access(path, X_OK) == 0

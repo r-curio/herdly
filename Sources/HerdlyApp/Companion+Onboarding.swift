@@ -64,6 +64,11 @@ extension Companion {
             switchedOn: { [weak self] in self?.hostSwitches.enabled ?? [] },
             isRunning: { TerminalApps.isRunning($0) },
             configure: { [weak self] in await self?.configureFromOnboarding($0) },
+            pickTerminal: { [weak self] in await TerminalPicker.pick($0, over: self?.onboarding?.window) },
+            checkChoice: { host, url in
+                await Task.detached(priority: .userInitiated) { TerminalLocator.shared.check(host, path: url.path) }.value
+            },
+            saveChoice: { [weak self] in await self?.saveOnboardingChoice($0, $1) ?? false },
             setTerminal: { [weak self] in await self?.setTerminalFromOnboarding($0, on: $1) ?? .applied },
             fullText: { [weak self] in self?.onboardingFullText($0) },
             setLaunchAtLogin: { [weak self] in self?.launchAtLoginChanged($0) },

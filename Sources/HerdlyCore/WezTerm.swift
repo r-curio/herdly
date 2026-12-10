@@ -141,7 +141,7 @@ public struct WezTermClients: Equatable, Sendable {
 /// Why WezTerm, running, could not be read. Every reason leaves every session it could hold unavailable
 /// (ADR 0013 "Inventory"); none is an empty WezTerm.
 public enum WezTermUnreadable: Error, Equatable, Hashable, Sendable {
-    /// No `wezterm` binary in its fixed locations (`WezTermCLI.binaryCandidates`).
+    /// No `wezterm` binary in its fixed locations (`WezTermCLI.binaryCandidates`) or a valid choice (ADR 0028).
     case binaryNotFound
     /// No GUI socket belonging to the running WezTerm.
     case socketMissing
@@ -167,7 +167,7 @@ public enum WezTermCommandResult: Equatable, Sendable {
 }
 
 /// The fixed command lines and environment Herdly runs `wezterm` with. The binary resolves only from
-/// fixed locations, never from `PATH`, and talks only to the socket Herdly checked: the environment
+/// fixed locations or the user's choice (ADR 0028), never from `PATH`, and talks only to the socket Herdly checked: the environment
 /// carries no inherited `WEZTERM_UNIX_SOCKET` or other variable.
 public enum WezTermCLI {
     /// Seconds one run may take.
@@ -417,7 +417,7 @@ public enum WezTermScanStatus: Equatable, Sendable {
 /// One WezTerm problem line; each is a separate fix (product.md, "Problem lines"). WezTerm needs no
 /// Automation access, so there is no permission line.
 public enum WezTermSettingsProblem: Equatable, Hashable, Sendable {
-    /// No `wezterm` in its fixed locations.
+    /// No `wezterm` in its fixed locations or a valid choice (ADR 0028).
     case notFound
     /// The socket fails the owner-only trust check.
     case untrustedSocket
@@ -427,7 +427,7 @@ public enum WezTermSettingsProblem: Equatable, Hashable, Sendable {
 
     public var message: String {
         switch self {
-        case .notFound: "Herdly can't find WezTerm in /Applications or ~/Applications."
+        case .notFound: TerminalHost.wezTerm.notFoundLine
         case .untrustedSocket: "Herdly can't read WezTerm: its socket in ~/.local/share/wezterm isn't private to you."
         case .unreadable: OpenUnavailableReason.hostUnreadable(.wezTerm).cardLine
         }

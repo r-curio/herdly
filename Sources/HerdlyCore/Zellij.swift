@@ -20,8 +20,8 @@ public enum ZellijListing {
 
 // MARK: - Binary, version, socket directory and trust
 
-/// `zellij` resolves only from fixed locations, as `herdr` and `tmux` do (ADR 0009, ADR 0014), never
-/// from `PATH`.
+/// Zellij's fixed locations, as `herdr` and `tmux` have (ADR 0009, ADR 0014), never `PATH`. The user's choice
+/// is used only when they have none (ADR 0028).
 public enum ZellijBinary {
     public static let candidates = ["/opt/homebrew/bin/zellij", "/usr/local/bin/zellij"]
 

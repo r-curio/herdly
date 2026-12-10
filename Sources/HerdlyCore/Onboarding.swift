@@ -133,6 +133,8 @@ public enum OnboardingTerminalResult: Equatable, Sendable {
 /// The next thing Connect does. One at a time: the next is chosen once this one's result is recorded.
 public enum OnboardingAction: Equatable, Sendable {
     case configure(AgentSource)
+    /// Check the user's pick again and remember it, just before that terminal's switch moves.
+    case saveChoice(TerminalHost, TerminalChoice)
     case setTerminal(TerminalHost, on: Bool)
 }
 
@@ -160,6 +162,13 @@ public struct OnboardingFlow: Equatable, Sendable {
     public private(set) var connected: Set<AgentSource> = []
     public private(set) var found: Set<TerminalHost>
     public private(set) var connecting = false
+    /// A picker is open or its pick is being checked; Connect waits for it.
+    public private(set) var choosing = false
+    /// Picks that passed their checks (ADR 0028). They live only here until Connect saves them.
+    public private(set) var picks: [TerminalHost: TerminalChoice] = [:]
+    private var savedPicks: Set<TerminalHost> = []
+    private var wrongPicks: Set<TerminalHost> = []
+    private let home: String
     private var agentChoices: [AgentSource: Bool] = [:]
     private var failures: [AgentSource: String] = [:]
     /// Where the window's terminal switches stand.
@@ -171,10 +180,12 @@ public struct OnboardingFlow: Equatable, Sendable {
     private var triedAgents: Set<AgentSource> = []
     private var triedTerminals: Set<TerminalHost> = []
     private var deniedThisTime = false
+    private var lostPickThisTime = false
 
-    /// Found terminals start on and the others off.
-    public init(found: Set<TerminalHost>) {
+    /// Found terminals start on and the others off. `home` is shown as "~".
+    public init(found: Set<TerminalHost>, home: String = NSHomeDirectory()) {
         self.found = found
+        self.home = home
         selected = found
     }
 
@@ -228,31 +239,72 @@ public struct OnboardingFlow: Equatable, Sendable {
     public mutating func set(_ host: TerminalHost, on: Bool) {
         if on { selected.insert(host) } else { selected.remove(host) }
         denied.remove(host)
+        wrongPicks.remove(host)
+    }
+
+    /// False when nothing can be chosen now.
+    public mutating func beginChoosing(_ host: TerminalHost) -> Bool {
+        guard host.choiceKind != nil, step == .terminals, !connecting, !choosing else { return false }
+        choosing = true
+        return true
+    }
+
+    /// How a pick ended. Cancel changes nothing; a wrong one keeps an earlier good one.
+    public enum Pick: Equatable, Sendable {
+        case cancelled
+        case wrong
+        case right(TerminalChoice)
+    }
+
+    public mutating func chose(_ host: TerminalHost, _ pick: Pick) {
+        guard choosing else { return }
+        choosing = false
+        switch pick {
+        case .cancelled: break
+        case .wrong: wrongPicks.insert(host)
+        case .right(let choice):
+            wrongPicks.remove(host)
+            picks[host] = choice
+            savedPicks.remove(host)
+        }
+    }
+
+    /// The picks Connect would save: only those of terminals that are on.
+    private var picksToSave: [TerminalHost] {
+        (Self.terminalOrder + Self.multiplexerOrder).filter { isOn($0) && picks[$0] != nil && !savedPicks.contains($0) }
     }
 
     public enum TerminalProblem: Equatable, Sendable {
         case notFound(TerminalHost)
+        case wrongChoice(TerminalHost)
         case notAllowed(TerminalHost)
 
         public var message: String {
             switch self {
-            case .notFound(let host): "Herdly can't find \(host.displayName)."
+            case .notFound(let host): host.notFoundLine
+            case .wrongChoice(let host): host.wrongChoiceLine
             case .notAllowed(let host): "Herdly isn't allowed to control \(host.displayName)."
             }
         }
     }
 
-    public func status(_ host: TerminalHost) -> String? { found.contains(host) || isOn(host) ? nil : "Not found" }
+    /// The dim text before the switch: a pick's folder, or that there is nothing to use.
+    public func status(_ host: TerminalHost) -> String? {
+        if let pick = picks[host] { return TerminalLocationRow.folder(of: pick.path, home: home) }
+        return found.contains(host) || isOn(host) ? nil : "Not found"
+    }
 
     public func problem(_ host: TerminalHost) -> TerminalProblem? {
         if denied.contains(host) { return .notAllowed(host) }
-        return isOn(host) && !found.contains(host) ? .notFound(host) : nil
+        guard isOn(host) else { return nil }
+        if wrongPicks.contains(host) { return .wrongChoice(host) }
+        return found.contains(host) || picks[host] != nil ? nil : .notFound(host)
     }
 
     // MARK: Steps
 
     /// Whether the terminals step still has something to apply; otherwise its button reads Continue.
-    public var needsConnect: Bool { !hasConnected || !agentsToConnect.isEmpty || selected != applied }
+    public var needsConnect: Bool { !hasConnected || !agentsToConnect.isEmpty || selected != applied || !picksToSave.isEmpty }
 
     public var primaryTitle: String {
         switch step {
@@ -274,11 +326,11 @@ public struct OnboardingFlow: Equatable, Sendable {
 
     /// Continue waits for both detections, so Connect never skips an agent that was still being checked.
     public var primaryEnabled: Bool {
-        guard !connecting else { return false }
+        guard !connecting, !choosing else { return false }
         return step != .agents || Self.agentOrder.allSatisfy { agents[$0]?.row.badge != nil }
     }
 
-    public var secondaryEnabled: Bool { !connecting }
+    public var secondaryEnabled: Bool { !connecting && !choosing }
 
     /// Moves on from a step whose button only navigates. Connect goes through `beginConnect`, and Done on
     /// the last step closes the window.
@@ -313,12 +365,13 @@ public struct OnboardingFlow: Equatable, Sendable {
 
     /// `applied` is the terminals switched on now. False when there is nothing to start.
     public mutating func beginConnect(applied: Set<TerminalHost>) -> Bool {
-        guard step == .terminals, !connecting, needsConnect else { return false }
+        guard step == .terminals, !connecting, !choosing, needsConnect else { return false }
         self.applied = applied
         for agent in agentsToConnect { failures[agent] = nil }
         triedAgents = []
         triedTerminals = []
         deniedThisTime = false
+        lostPickThisTime = false
         hasConnected = true
         connecting = true
         return true
@@ -327,24 +380,27 @@ public struct OnboardingFlow: Equatable, Sendable {
     /// The next action, or nil once Connect is done, which also moves to the step that follows. Agents
     /// come first. Then come the running apps macOS may ask about, one at a time in the window's order;
     /// the rest follow, so an app that isn't running is switched on without asking and is asked when it
-    /// next opens. Switches are read as they stand now; one moved later needs another Connect.
+    /// next opens. A pick is saved just before its terminal's switch, so closing the window during a prompt
+    /// saves no more. Switches are read as they stand now; one moved later needs another Connect.
     public mutating func nextAction(isRunning: (TerminalHost) -> Bool) -> OnboardingAction? {
         guard connecting else { return nil }
         if let agent = agentsToConnect.first(where: { !triedAgents.contains($0) }) {
             triedAgents.insert(agent)
             return .configure(agent)
         }
+        let toSave = picksToSave
         let waiting = (Self.terminalOrder + Self.multiplexerOrder).filter {
-            !triedTerminals.contains($0) && selected.contains($0) != applied.contains($0)
+            !triedTerminals.contains($0) && (selected.contains($0) != applied.contains($0) || toSave.contains($0))
         }
         if let host = waiting.first(where: { isOn($0) && $0.needsAutomationAccess && isRunning($0) }) ?? waiting.first {
+            if toSave.contains(host), let pick = picks[host] { return .saveChoice(host, pick) }
             triedTerminals.insert(host)
             return .setTerminal(host, on: isOn(host))
         }
         connecting = false
         if triedAgents.contains(where: { failures[$0] != nil }) {
             step = .agents
-        } else if !deniedThisTime, !needsConnect {
+        } else if !deniedThisTime, !lostPickThisTime, !needsConnect {
             step = Self.stepAfterConnect
         }
         return nil
@@ -354,6 +410,18 @@ public struct OnboardingFlow: Equatable, Sendable {
     public mutating func configured(_ agent: AgentSource, failure: String?) {
         failures[agent] = failure
         if failure == nil { connected.insert(agent) } else { connected.remove(agent) }
+    }
+
+    /// Records one pick's save. A pick that moved or changed since is dropped: its row goes back to "can't
+    /// find", its switch isn't applied in this Connect, and the step stays open.
+    public mutating func choiceSaved(_ host: TerminalHost, _ saved: Bool) {
+        if saved {
+            savedPicks.insert(host)
+        } else {
+            picks[host] = nil
+            triedTerminals.insert(host)
+            lostPickThisTime = true
+        }
     }
 
     public mutating func terminalSet(_ host: TerminalHost, on: Bool, _ result: OnboardingTerminalResult) {

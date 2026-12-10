@@ -691,6 +691,10 @@ private struct TerminalControls: View {
             section(TerminalHost.multiplexers)
         }
         .sheet(item: $sheet) { SetupPreviewSheet(preview: $0) }
+        .task { await model.refreshTerminalLocations() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.refreshTerminalLocations() }
+        }
     }
 
     /// The section's card, with an inset divider between hosts. Each host's acceptance ticket turns on
@@ -714,27 +718,30 @@ private struct TerminalControls: View {
     private func row(_ host: TerminalHost) -> some View {
         switch host {
         case .ghostty: GhosttyHostRow(model: model, sheet: $sheet)
-        case .herdr: HerdrHostRow(model: model, sheet: $sheet)
+        case .herdr: HerdrHostRow(model: model, locations: model.terminalLocations, sheet: $sheet)
         case .iTerm2: ITerm2HostRow(model: model, state: model.iTerm2, sheet: $sheet)
         case .terminalApp: TerminalAppHostRow(model: model, sheet: $sheet)
-        case .wezTerm: WezTermHostRow(model: model, state: model.wezTerm, sheet: $sheet)
-        case .rex: RexHostRow(model: model, state: model.rex, sheet: $sheet)
-        case .herdrApp: HerdrAppHostRow(model: model, state: model.herdrApp, sheet: $sheet)
-        case .tmux: TmuxHostRow(model: model, state: model.tmux, sheet: $sheet)
-        case .zellij: ZellijHostRow(model: model, state: model.zellij, sheet: $sheet)
+        case .wezTerm: WezTermHostRow(model: model, state: model.wezTerm, locations: model.terminalLocations, sheet: $sheet)
+        case .rex: RexHostRow(model: model, state: model.rex, locations: model.terminalLocations, sheet: $sheet)
+        case .herdrApp: HerdrAppHostRow(model: model, state: model.herdrApp, locations: model.terminalLocations, sheet: $sheet)
+        case .tmux: TmuxHostRow(model: model, state: model.tmux, locations: model.terminalLocations, sheet: $sheet)
+        case .zellij: ZellijHostRow(model: model, state: model.zellij, locations: model.terminalLocations, sheet: $sheet)
         }
     }
 }
 
 /// A host's row: name and dim version, status badge, switch and ⋯ menu, with a `line` per problem
 /// beneath it and no divider between them. `diagnostics` is nil when there is nothing to show, which
-/// disables Show Diagnostics….
+/// disables Show Diagnostics…. A host that isn't found, or a wrong pick, has its line and button first (#517);
+/// a chosen one shows its folder after the version, and its ⋯ menu can choose another.
 private struct TerminalHostRow<Switch: View, Problem: Hashable, Line: View>: View {
     let host: TerminalHost
     let version: String?
     let badge: HerdrReadinessBadge?
     let diagnostics: String?
     let problems: [Problem]
+    var location: TerminalLocationRow?
+    var choose: () -> Void = {}
     @Binding var sheet: SetupPreview?
     @ViewBuilder let toggle: Switch
     @ViewBuilder let line: (Problem) -> Line
@@ -746,11 +753,16 @@ private struct TerminalHostRow<Switch: View, Problem: Hashable, Line: View>: Vie
                     Text(host.displayName).font(.system(size: 13))
                     if let version {
                         Text(version).font(.system(size: 11)).foregroundStyle(.primary.opacity(0.4))
+                            .lineLimit(1).layoutPriority(1)
+                    }
+                    if let folder = location?.folder {
+                        Text(folder).font(.system(size: 11)).foregroundStyle(.primary.opacity(0.4))
+                            .lineLimit(1).truncationMode(.middle).help(folder)
                     }
                 }
                 .accessibilityElement(children: .combine)
                 Spacer(minLength: 8)
-                HostStatusBadge(host: host, badge: badge)
+                HostStatusBadge(host: host, badge: location?.isMissing == true ? .needsAttention : badge)
                 toggle
                 AgentActionsMenu(label: "\(host.displayName) actions") {
                     Button("Show Diagnostics…") {
@@ -761,12 +773,24 @@ private struct TerminalHostRow<Switch: View, Problem: Hashable, Line: View>: Vie
                         sheet = SetupPreview(title: "How Open works in \(host.displayName)", text: host.howOpenWorks,
                                              monospaced: false)
                     }
+                    if location?.folder != nil, let kind = host.choiceKind {
+                        Button(kind.buttonTitle, action: choose)
+                    }
                 }
             }
             .padding(.horizontal, SettingsStyle.rowInset)
             .frame(minHeight: 38)
-            if !problems.isEmpty {
-                VStack(alignment: .leading, spacing: 6) { ForEach(problems, id: \.self, content: line) }
+            if !problems.isEmpty || location?.line != nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let text = location?.line {
+                        CardProblemLine(text) {
+                            if let title = location?.button {
+                                ChooseTerminalButton(host: host, title: title, action: choose)
+                            }
+                        }
+                    }
+                    ForEach(problems, id: \.self, content: line)
+                }
                     .padding(.horizontal, SettingsStyle.rowInset)
                     .padding(.bottom, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -932,6 +956,7 @@ private struct TerminalAppHostRow: View {
 private struct WezTermHostRow: View {
     @ObservedObject var model: Companion
     @ObservedObject var state: WezTermState
+    @ObservedObject var locations: TerminalLocations
     @Binding var sheet: SetupPreview?
 
     var body: some View {
@@ -940,7 +965,9 @@ private struct WezTermHostRow: View {
         TerminalHostRow(host: .wezTerm, version: state.installed ? state.version ?? "Unknown" : "Not installed",
                         badge: row.badge,
                         diagnostics: diagnosticsText(state.diagnostics, shown: on),
-                        problems: row.problems, sheet: $sheet) {
+                        problems: row.problems.filter { $0 != .notFound },
+                        location: locations.row(.wezTerm, on: on, scanFoundNothing: row.problems.contains(.notFound)),
+                        choose: { model.chooseTerminal(.wezTerm) }, sheet: $sheet) {
             HostSwitch(label: "Enable WezTerm", isOn: model.hostSwitchBinding(.wezTerm))
         } line: { CardProblemLine($0.message) }
     }
@@ -950,6 +977,7 @@ private struct WezTermHostRow: View {
 private struct RexHostRow: View {
     @ObservedObject var model: Companion
     @ObservedObject var state: RexState
+    @ObservedObject var locations: TerminalLocations
     @Binding var sheet: SetupPreview?
 
     var body: some View {
@@ -958,7 +986,9 @@ private struct RexHostRow: View {
         TerminalHostRow(host: .rex, version: state.installed ? state.version ?? "Unknown" : "Not installed",
                         badge: row.badge,
                         diagnostics: diagnosticsText(state.diagnostics, shown: on),
-                        problems: row.problems, sheet: $sheet) {
+                        problems: row.problems.filter { $0 != .notFound },
+                        location: locations.row(.rex, on: on, scanFoundNothing: row.problems.contains(.notFound)),
+                        choose: { model.chooseTerminal(.rex) }, sheet: $sheet) {
             HostSwitch(label: "Enable Rex", isOn: model.hostSwitchBinding(.rex))
         } line: { CardProblemLine($0.message) }
     }
@@ -969,6 +999,7 @@ private struct RexHostRow: View {
 private struct HerdrAppHostRow: View {
     @ObservedObject var model: Companion
     @ObservedObject var state: HerdrAppState
+    @ObservedObject var locations: TerminalLocations
     @Binding var sheet: SetupPreview?
 
     var body: some View {
@@ -977,7 +1008,9 @@ private struct HerdrAppHostRow: View {
         TerminalHostRow(host: .herdrApp, version: state.installed ? state.version ?? "Unknown" : "Not installed",
                         badge: row.badge,
                         diagnostics: diagnosticsText(state.diagnostics, shown: on),
-                        problems: row.problems, sheet: $sheet) {
+                        problems: row.problems.filter { $0 != .notFound },
+                        location: locations.row(.herdrApp, on: on, scanFoundNothing: row.problems.contains(.notFound)),
+                        choose: { model.chooseTerminal(.herdrApp) }, sheet: $sheet) {
             HostSwitch(label: "Enable Herdr app", isOn: model.hostSwitchBinding(.herdrApp))
         } line: { CardProblemLine($0.message) }
     }
@@ -988,6 +1021,7 @@ private struct HerdrAppHostRow: View {
 private struct TmuxHostRow: View {
     @ObservedObject var model: Companion
     @ObservedObject var state: TmuxState
+    @ObservedObject var locations: TerminalLocations
     @Binding var sheet: SetupPreview?
 
     var body: some View {
@@ -995,7 +1029,9 @@ private struct TmuxHostRow: View {
         let on = model.hostSwitches.isOn(.tmux)
         TerminalHostRow(host: .tmux, version: nil, badge: row.badge.readiness,
                         diagnostics: diagnosticsText(state.diagnostics, shown: on),
-                        problems: row.problems, sheet: $sheet) {
+                        problems: row.problems.filter { $0 != TmuxPresentation.notFoundLine },
+                        location: locations.row(.tmux, on: on, scanFoundNothing: row.problems.contains(TmuxPresentation.notFoundLine)),
+                        choose: { model.chooseTerminal(.tmux) }, sheet: $sheet) {
             HostSwitch(label: "Enable tmux", isOn: model.hostSwitchBinding(.tmux))
         } line: { CardProblemLine($0) }
     }
@@ -1006,6 +1042,7 @@ private struct TmuxHostRow: View {
 private struct ZellijHostRow: View {
     @ObservedObject var model: Companion
     @ObservedObject var state: ZellijState
+    @ObservedObject var locations: TerminalLocations
     @Binding var sheet: SetupPreview?
 
     var body: some View {
@@ -1013,7 +1050,9 @@ private struct ZellijHostRow: View {
         let on = model.hostSwitches.isOn(.zellij)
         TerminalHostRow(host: .zellij, version: nil, badge: row.badge.readiness,
                         diagnostics: diagnosticsText(state.diagnostics, shown: on),
-                        problems: row.problems, sheet: $sheet) {
+                        problems: row.problems.filter { $0 != ZellijPresentation.notFoundLine },
+                        location: locations.row(.zellij, on: on, scanFoundNothing: row.problems.contains(ZellijPresentation.notFoundLine)),
+                        choose: { model.chooseTerminal(.zellij) }, sheet: $sheet) {
             HostSwitch(label: "Enable Zellij", isOn: model.hostSwitchBinding(.zellij))
         } line: { CardProblemLine($0) }
     }
@@ -1024,6 +1063,7 @@ private struct ZellijHostRow: View {
 /// its diagnostics, never on a notch card.
 private struct HerdrHostRow: View {
     @ObservedObject var model: Companion
+    @ObservedObject var locations: TerminalLocations
     @Binding var sheet: SetupPreview?
     @ObservedObject private var tty = GhosttyTTYSupportMonitor.shared
 
@@ -1031,9 +1071,12 @@ private struct HerdrHostRow: View {
         let row = HerdrPresentation.settingsRow(switches: model.hostSwitches, inUse: model.herdr.inUse,
                                                 outcome: model.herdrScanOutcome, agentsSeen: model.herdrAgentsSeen,
                                                 ttySupport: tty.support)
+        let notFound = model.herdrScanOutcome == .unavailable(.herdrNotFound)
         TerminalHostRow(host: .herdr, version: nil, badge: row.badge,
                         diagnostics: model.herdr.inUse ? diagnosticsText(diagnostics) : nil,
-                        problems: row.problems, sheet: $sheet) {
+                        problems: notFound ? row.problems.filter { $0 != .herdrUnavailable } : row.problems,
+                        location: locations.row(.herdr, on: model.hostSwitches.isOn(.herdr), scanFoundNothing: notFound),
+                        choose: { model.chooseTerminal(.herdr) }, sheet: $sheet) {
             HostSwitch(label: "Enable herdr", isOn: model.hostSwitchBinding(.herdr))
         } line: { HerdrProblemLine(problem: $0) }
         .onAppear { tty.refreshIfStale() }

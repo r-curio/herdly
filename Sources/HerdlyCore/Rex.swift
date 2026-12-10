@@ -192,7 +192,7 @@ enum RexJSON {
 /// Why Rex, running, could not be read. Every reason leaves every session it could hold unavailable
 /// (ADR 0013 "Inventory"); none is an empty Rex.
 public enum RexUnreadable: Error, Equatable, Hashable, Sendable {
-    /// No `rex` binary in its fixed locations (`RexCLI.binaryCandidates`).
+    /// No `rex` binary in its fixed locations (`RexCLI.binaryCandidates`) or a valid choice (ADR 0028).
     case binaryNotFound
     /// The server socket is not a Unix socket owned by this user with no group or other permission bits.
     case socketUntrusted
@@ -214,7 +214,7 @@ public enum RexCommandResult: Equatable, Sendable {
 }
 
 /// The fixed command lines and environment Herdly runs `rex` with. The binary resolves only from fixed
-/// locations, never from `PATH`; it talks only to the socket Herdly checked (`REX_SERVER`, never an
+/// locations or the user's choice (ADR 0028), never from `PATH`; it talks only to the socket Herdly checked (`REX_SERVER`, never an
 /// inherited value) and never starts a server (`--autostart=false`).
 public enum RexCLI {
     /// Seconds one run may take.
@@ -541,7 +541,7 @@ public enum RexScanStatus: Equatable, Sendable {
 
 /// One Rex problem line; each is a separate fix (product.md, "Problem lines").
 public enum RexSettingsProblem: Equatable, Hashable, Sendable {
-    /// No `rex` in its fixed locations.
+    /// No `rex` in its fixed locations or a valid choice (ADR 0028).
     case notFound
     /// The socket fails the owner-only trust check.
     case untrustedSocket
@@ -550,7 +550,7 @@ public enum RexSettingsProblem: Equatable, Hashable, Sendable {
 
     public var message: String {
         switch self {
-        case .notFound: "Herdly can't find Rex in /Applications or ~/Applications."
+        case .notFound: TerminalHost.rex.notFoundLine
         case .untrustedSocket: "Herdly can't read Rex: its server socket isn't private to you."
         case .unreadable: OpenUnavailableReason.hostUnreadable(.rex).cardLine
         }

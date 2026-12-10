@@ -11,7 +11,7 @@ import HerdlyCore
 /// Herdr app state held by the companion. Main-actor only; memory only. The Settings card observes it.
 @MainActor
 final class HerdrAppState: ObservableObject {
-    /// Herdr.app is in /Applications or ~/Applications.
+    /// Herdr.app is in /Applications, ~/Applications or where the user chose (ADR 0028).
     @Published var installed = false
     @Published var scan: HerdrAppScanStatus = .notRead
     /// A live session was seen bound to a Herdr terminal since the switch went on.

@@ -460,6 +460,7 @@ The Settings window follows the native macOS conventions measured on macOS 26 (T
   - Status pill: 11pt medium text, 7pt by 1pt padding, 5pt corners. Ready is green text on 12% green, Needs attention orange text on 12% orange, Not in use and Off secondary text on primary at 6%. A small spinner stands in while herdr's first scan runs. VoiceOver reads "Status: X".
   - The ⋯ menu holds Show Diagnostics… (the exact, selectable monospaced reasons in a sheet; disabled when there are none) and How Open Works… (the app's targeting rule and Open fallback as plain text in a sheet). Both sheets close with Done, Return or Esc. VoiceOver names the menu "<App> actions", and the switch "Enable <App>".
   - Problem lines sit under their row with no divider between them, 12pt with an orange dot, 10pt above the next divider. A denied Automation permission ends its line with a small Open Settings… button; a herdr command follows its line in 12pt monospace with a Copy button.
+  - An app Herdly can't find has its line first, ending with a small Choose App… or Choose File… button, which VoiceOver reads with the app's name (#517). A chosen app's folder follows the version in the same 11pt dim text, on one line cut in the middle, with the whole folder in its tooltip; its ⋯ menu gains the same Choose item.
   - No footers, and no separate Version, Permission, or Status rows.
   - Reduce Motion keeps only the crossfade.
 - **About pane** (#483, Paper "Herdly Settings", page "About redesign (2026-11-25)", frame "01 · Proposal · About (A)" and decisions AB1–AB5, decided 2026-11-25):
@@ -477,15 +478,15 @@ The status item opens a standard native menu, in this order: the "Herdly" headin
 
 ## Onboarding Window
 
-Opened by the first launch with no setup (#516; Paper "Herdly · First-run onboarding (2026-12-10)", frames aTJ, aU9, a17Q, a1LD, aVN, a13W, a1J7 and aUY). It uses the Settings window's materials, not the notch's. Behavior is in [First launch](docs/product.md#first-launch).
+Opened by the first launch with no setup (#516; Paper "Herdly · First-run onboarding (2026-12-10)", frames aTJ, aU9, a17Q, a1LD, aVN, a13W, a1J7 and aUY; for choosing a terminal, #517, a11Q, a1A7, a1CH, a1ER and a1H1). It uses the Settings window's materials, not the notch's. Behavior is in [First launch](docs/product.md#first-launch).
 
 - **Window:** 540pt wide, sized to its step, titled and closable with a transparent title bar; #131313 in dark mode like Settings. Content starts 44pt down with 32pt side, 8pt top and 28pt bottom padding and 18pt gaps. A step taller than the display scrolls above the footer.
 - **Type and cards:** a 22pt semibold title and no subtitle. Rows sit in cards on the section fill with 12pt corners, 14pt side padding and hairline dividers; names are 13pt, statuses 12pt secondary, switches mini.
 - **Footer:** 60pt under a hairline, with one secondary button on the left and one prominent button on the right, 28pt high with 7pt corners, at 40% opacity when disabled. Return presses the prominent button, Esc is Set Up Later on the first step and Done on What changes, ⌘[ is Back, and ⌘W closes.
 - **Welcome:** "All your agents, in one notch" over a black sample of the notch with four sessions: display only, read by VoiceOver as one element.
 - **Agents:** 52pt rows with a 28pt app icon. A missing agent has a plain symbol tile, a dimmed name, "Not installed" and a disabled switch. "See what changes…" is a link under the card; it opens What changes in the same window, with 40pt rows of a monospaced path and what is added.
-- **Terminals:** 38pt rows: Ghostty, Terminal.app, iTerm2, WezTerm, Rex and Herdr app, then tmux, Zellij and herdr under a "Multiplexers" heading. "Not found" sits before the switch until it is turned on.
-- **Problems:** a 12pt line in the attention color under its row, without a dot, and at most one 22pt button at its trailing edge.
+- **Terminals:** 38pt rows: Ghostty, Terminal.app, iTerm2, WezTerm, Rex and Herdr app, then tmux, Zellij and herdr under a "Multiplexers" heading. "Not found" sits before the switch until it is turned on. A chosen terminal's folder takes that place in the same text, on one line cut in the middle, with the whole folder in its tooltip.
+- **Problems:** a 12pt line in the attention color under its row, without a dot, and at most one 22pt button at its trailing edge: Open Settings…, Choose App… or Choose File…. VoiceOver reads a Choose button with the terminal's name. The picker is a sheet on this window, headed "Choose <name>", with a Choose button.
 - **Ready:** 44pt rows for Open at login and the notch's shortcut.
 - **VoiceOver:** each row is one switch, read as its name, then its status. A new step moves VoiceOver to its title.
 
