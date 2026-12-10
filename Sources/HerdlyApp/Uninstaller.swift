@@ -22,46 +22,62 @@ struct Uninstaller {
     var resetPermissions: @Sendable () -> Void
     /// False when the app is still where it was.
     var trashApp: () async -> Bool
+    /// Runs once every agent is disconnected, just before anything of Herdly's own goes.
+    var beginRemoval: () -> Void = {}
+    var writes = ClaudeSetupWrites.shared
 
     func run() async -> UninstallResult {
         let folders = folders
         var disconnected: [String] = []
+        // Before the install records are read, so no agent can be set up again behind them.
+        await writes.setUninstalling(true)
         do {
-            let targets = try folders.targets()
+            let targets = try await writes.run {
+                let targets = try folders.targets()
+                if let problem = folders.strandedHooks(targets) { throw problem }
+                return targets
+            }
             for target in targets {
                 let name = target.name(home: folders.home.path)
                 do {
-                    // In turn with the Claude setup writes a detection may still be making.
-                    try await ClaudeSetupWrites.shared.run { try target.disconnect() }
+                    try await writes.run { try target.disconnect() }
                 } catch {
                     throw UninstallProblem(agent: name, reason: error.localizedDescription)
                 }
                 disconnected.append(name)
             }
-            if let problem = folders.strandedHooks(after: targets) { throw problem }
-        } catch let problem as UninstallProblem {
-            return .stopped(problem, disconnected: disconnected.filter { $0 != problem.agent })
         } catch {
-            return .stopped(UninstallProblem(agent: "your agents", reason: error.localizedDescription), disconnected: disconnected)
+            await writes.setUninstalling(false)
+            let problem = error as? UninstallProblem ?? UninstallProblem(agent: "your agents", reason: error.localizedDescription)
+            return .stopped(problem, disconnected: disconnected)
         }
 
+        beginRemoval()
         var leftovers: [String] = []
         if let line = turnOffLaunchAtLogin() { leftovers.append(line) }
         let removeKeychainItem = removeKeychainItem, resetPermissions = resetPermissions
         leftovers += await Task.detached {
-            var lines: [String] = []
-            let manager = FileManager.default
-            if manager.fileExists(atPath: folders.support.path) {
-                do { try manager.removeItem(at: folders.support) }
-                catch { lines.append("Delete the folder \((folders.support.path as NSString).abbreviatingWithTildeInPath).") }
-            }
-            if !removeKeychainItem() { lines.append("Delete “Herdly phone alert topic” in Keychain Access.") }
+            Self.removeSupport(folders.support)
+            let removed = removeKeychainItem()
             // Needs the app where macOS can still find it, so before the Trash.
             resetPermissions()
-            return lines
+            return removed ? [] : ["Delete “Herdly phone alert topic” in Keychain Access."]
         }.value
         if await !trashApp() { leftovers.append("Move Herdly to the Trash.") }
+        // Again, for a record a running session's helper wrote meanwhile.
+        if await !Task.detached(operation: { Self.removeSupport(folders.support) }).value {
+            leftovers.append("Delete the folder \((folders.support.path as NSString).abbreviatingWithTildeInPath).")
+        }
         return .finished(leftovers: leftovers)
+    }
+
+    /// False when the folder is still there. A helper writing into it can make one try fail.
+    @discardableResult
+    nonisolated static func removeSupport(_ folder: URL) -> Bool {
+        for _ in 0..<3 where FileManager.default.fileExists(atPath: folder.path) {
+            try? FileManager.default.removeItem(at: folder)
+        }
+        return !FileManager.default.fileExists(atPath: folder.path)
     }
 }
 
@@ -74,6 +90,22 @@ struct UninstallDialog: Equatable {
         title: "Uninstall Herdly?",
         text: "This disconnects Herdly from your agents, deletes its settings and history, and moves the app to the Trash. "
             + "Your agents and their sessions aren’t deleted.")
+
+    @MainActor
+    static func confirmationAlert() -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = confirm.title
+        alert.informativeText = confirm.text
+        let uninstall = alert.addButton(withTitle: "Uninstall")
+        uninstall.hasDestructiveAction = true
+        // Return must not uninstall; Escape cancels.
+        uninstall.keyEquivalent = ""
+        alert.addButton(withTitle: "Cancel")
+        return alert
+    }
+
+    /// Only the Uninstall button; Cancel or a sheet that ends any other way changes nothing.
+    static func confirms(_ response: NSApplication.ModalResponse) -> Bool { response == .alertFirstButtonReturn }
 
     /// Nil when nothing is left to say and Herdly just quits.
     init?(_ result: UninstallResult) {
@@ -99,50 +131,55 @@ extension Companion {
     /// Settings › General › Uninstall….
     func confirmUninstall() {
         guard interactiveLaunch, !uninstalling, let window = controls else { return }
-        let alert = NSAlert()
-        alert.messageText = UninstallDialog.confirm.title
-        alert.informativeText = UninstallDialog.confirm.text
-        let uninstall = alert.addButton(withTitle: "Uninstall")
-        uninstall.hasDestructiveAction = true
-        // Return must not uninstall; Escape cancels.
-        uninstall.keyEquivalent = ""
-        alert.addButton(withTitle: "Cancel")
+        let alert = UninstallDialog.confirmationAlert()
         Task { @MainActor in
-            guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return }
+            guard UninstallDialog.confirms(await alert.beginSheetModal(for: window)) else { return }
             await self.uninstall()
         }
     }
 
     private func uninstall() async {
         guard !uninstalling else { return }
-        // Also stops `refresh` and `saveCompletions`, which would write the support folder again.
         uninstalling = true
         let result = await uninstaller().run()
-        if let dialog = UninstallDialog(result) {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = dialog.title
-            alert.informativeText = dialog.text
-            if let window = controls, window.isVisible { await alert.beginSheetModal(for: window) } else { alert.runModal() }
-        }
         switch result {
         case .stopped:
+            // Herdly carries on before the alert, which can stay open for hours.
             uninstalling = false
             if !FileManager.default.fileExists(atPath: setupRoots.stateURL.path) { forgetCodexEvents() }
             refreshSetup()
             claude.refresh()
             refresh()
+            await showUninstallAlert(result)
         case .finished:
-            // Closing onboarding stores that it was answered, which would make a reinstall skip it, so it
-            // closes before the preferences go. They go last, so nothing stores a setting again.
-            onboarding?.close()
+            // Before the alert too, so quitting at it leaves nothing, and again after it for anything
+            // stored or written while it was open.
+            removeStoredState()
+            await showUninstallAlert(result)
             for window in NSApplication.shared.windows { window.orderOut(nil) }
-            if let identifier = Bundle.main.bundleIdentifier {
-                UserDefaults.standard.removePersistentDomain(forName: identifier)
-                UserDefaults.standard.synchronize()
-            }
+            removeStoredState()
             quit()
         }
+    }
+
+    /// Always a sheet on Settings: `runModal` would stop the refresh timer and block approval cards.
+    private func showUninstallAlert(_ result: UninstallResult) async {
+        guard let dialog = UninstallDialog(result) else { return }
+        showControls()
+        guard let window = controls else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = dialog.title
+        alert.informativeText = dialog.text
+        await alert.beginSheetModal(for: window)
+    }
+
+    /// Onboarding is already closed: closing it stores that it was answered, and a reinstall would skip it.
+    private func removeStoredState() {
+        Uninstaller.removeSupport(setupRoots.helperDirectory)
+        guard let identifier = Bundle.main.bundleIdentifier else { return }
+        UserDefaults.standard.removePersistentDomain(forName: identifier)
+        UserDefaults.standard.synchronize()
     }
 
     private func uninstaller() -> Uninstaller {
@@ -168,6 +205,7 @@ extension Companion {
             trashApp: {
                 _ = try? await NSWorkspace.shared.recycle([app])
                 return !FileManager.default.fileExists(atPath: app.path)
-            })
+            },
+            beginRemoval: { [weak self] in self?.beginRemovingFiles() })
     }
 }

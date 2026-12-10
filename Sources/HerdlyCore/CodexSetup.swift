@@ -949,11 +949,30 @@ public struct CodexSetupInstaller {
         return .connected
     }
 
-    public func undo(roots: CodexSetupRoots) throws -> CodexConnectionStatus {
+    /// The `hooks.json` that `undo` would leave, without changing anything; nil when there would be none.
+    func hooksAfterUndo(roots: CodexSetupRoots) throws -> Data? {
+        try undoneHooks(readableData(at: roots.hooksURL), state: readState(roots))
+    }
+
+    private func undoneHooks(_ current: Data?, state: InstallState) throws -> Data? {
+        guard let current else { return nil }
+        if current == state.installedHooks { return state.originalHooksExisted ? state.originalHooks : nil }
+        guard let parsed = try? JSONSerialization.jsonObject(with: current) as? [String: Any] else {
+            throw CodexSetupError.conflict("Codex hooks.json is not valid JSON; undo made no changes.")
+        }
+        let reduced = CodexSetupPlanner.removingHooks(parsed, command: state.command)
+        return try JSONSerialization.data(withJSONObject: reduced, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    /// `allowingMissingFiles` cleans whichever of Codex's two files is left and doesn't bring the other
+    /// back. Only a caller that knows the missing one was deleted, not out of reach, may pass it.
+    public func undo(roots: CodexSetupRoots, allowingMissingFiles: Bool = false) throws -> CodexConnectionStatus {
         let state = try readState(roots)
-        guard let currentConfigData = try readableData(at: roots.configURL),
-              let currentConfig = String(data: currentConfigData, encoding: .utf8),
-              let currentHooks = try readableData(at: roots.hooksURL) else {
+        let currentConfigData = try readableData(at: roots.configURL)
+        let currentConfig = currentConfigData.flatMap { String(data: $0, encoding: .utf8) }
+        let currentHooks = try readableData(at: roots.hooksURL)
+        guard (currentConfig != nil && currentHooks != nil)
+                || (allowingMissingFiles && (currentConfigData == nil || currentConfig != nil)) else {
             throw CodexSetupError.conflict("Codex's configuration files are missing or unreadable; undo made no changes.")
         }
         let currentHelper = try readableData(at: roots.helperURL)
@@ -965,7 +984,7 @@ public struct CodexSetupInstaller {
         let originalConfig: Data?
         if currentConfig == state.installedConfig {
             originalConfig = state.originalConfigExisted ? Data(state.originalConfig.utf8) : nil
-        } else {
+        } else if let currentConfig {
             var reduced = currentConfig
             if state.titleAdded ?? state.configAdded {
                 reduced = CodexSetupPlanner.configRemoving(reduced, table: "tui", key: "terminal_title", value: "[\"session-id\"]",
@@ -984,17 +1003,10 @@ public struct CodexSetupInstaller {
                 }
             }
             originalConfig = Data(reduced.utf8)
-        }
-        let originalHooks: Data?
-        if currentHooks == state.installedHooks {
-            originalHooks = state.originalHooksExisted ? state.originalHooks : nil
         } else {
-            guard let parsed = try? JSONSerialization.jsonObject(with: currentHooks) as? [String: Any] else {
-                throw CodexSetupError.conflict("Codex hooks.json is not valid JSON; undo made no changes.")
-            }
-            let reduced = CodexSetupPlanner.removingHooks(parsed, command: state.command)
-            originalHooks = try JSONSerialization.data(withJSONObject: reduced, options: [.prettyPrinted, .sortedKeys])
+            originalConfig = nil
         }
+        let originalHooks = try undoneHooks(currentHooks, state: state)
         let originalHelper = Data(base64Encoded: state.helper)
         guard let originalState = try readableData(at: roots.stateURL) else {
             throw CodexSetupError.conflict("Herdly setup state is missing or unreadable; undo made no changes.")
@@ -1013,7 +1025,7 @@ public struct CodexSetupInstaller {
             do {
                 try restoreArtifacts(ownedEvents)
                 try restoreArtifacts(ownedBackups?.files ?? [])
-                try restore(Data(currentConfig.utf8), to: roots.configURL)
+                try restore(currentConfigData, to: roots.configURL)
                 try restore(currentHooks, to: roots.hooksURL)
                 try restore(originalHelper, to: roots.helperURL)
                 try atomicWrite(originalState, to: roots.stateURL)

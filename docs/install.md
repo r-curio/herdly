@@ -157,7 +157,7 @@ Hook records keep some conversation text on disk until they are pruned ([event r
 
 ## Uninstall
 
-In **Settings → General**, choose **Uninstall…** at the bottom and confirm. Herdly disconnects Codex and every Claude folder it set up, turns off launch at login, deletes its support folder, preferences, Automation permissions and any phone-alert Keychain item, moves itself to the Trash and quits. Agent settings lose only what Herdly added. If an agent can't be disconnected, Herdly says why and stays installed, so you can fix that and try again. A request that was still waiting can leave an empty events folder behind.
+In **Settings → General**, choose **Uninstall…** at the bottom and confirm. Herdly disconnects Codex and every Claude folder it set up, turns off launch at login, deletes its support folder, preferences and any phone-alert Keychain item, asks macOS to reset its Automation permissions, moves itself to the Trash and quits. Agent settings lose only what Herdly added. If an agent can't be disconnected, Herdly says why and stays installed, so you can fix that and try again. That includes an agent folder on a drive that isn't connected: connect it first. A folder you renamed or moved since setup looks deleted, so put it back before uninstalling, or remove the entries that run `HerdlyHook` from its settings yourself. A request that was still waiting can leave an empty events folder behind in `~/Library/Application Support/Herdly`.
 
 Dragging `Herdly.app` to the Trash removes only the app. The agents keep running Herdly's helper, and a reinstall skips onboarding.
 

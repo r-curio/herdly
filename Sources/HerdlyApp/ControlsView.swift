@@ -1756,7 +1756,7 @@ private struct GeneralControls: View {
 
             SettingsCard {
                 SettingsRow(title: "Uninstall Herdly", detail: nil) {
-                    Button(model.uninstalling ? "Uninstalling…" : "Uninstall…", action: model.confirmUninstall)
+                    Button(model.uninstalling ? "Uninstalling…" : "Uninstall…", role: .destructive, action: model.confirmUninstall)
                         .disabled(model.uninstalling)
                         .accessibilityLabel(model.uninstalling ? "Uninstalling Herdly" : "Uninstall Herdly…")
                 }

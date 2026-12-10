@@ -1055,7 +1055,10 @@ public struct ClaudeSetupInstaller {
         try? fileManager.removeItem(at: roots.usageRollbackURL)
     }
 
-    private func performUndo(roots: ClaudeSetupRoots) throws -> ClaudeConnectionStatus {
+    /// The `settings.json` that `undo` would leave, without changing anything; nil when there would be none.
+    func settingsAfterUndo(roots: ClaudeSetupRoots) throws -> Data? { try undonePlan(roots).restored }
+
+    private func undonePlan(_ roots: ClaudeSetupRoots) throws -> (state: ClaudeInstallState, current: Data, restored: Data?) {
         let state = try readState(roots)
         guard state.rootPath == roots.configDirectory.path else {
             throw ClaudeSetupError.conflict("Herdly Claude setup belongs to a different configuration root; undo made no changes.")
@@ -1105,6 +1108,11 @@ public struct ClaudeSetupInstaller {
                 restored = try removingStatusLine(restored, original: state.originalStatusLine)
             }
         }
+        return (state, current, restored)
+    }
+
+    private func performUndo(roots: ClaudeSetupRoots) throws -> ClaudeConnectionStatus {
+        let (state, current, restored) = try undonePlan(roots)
         let originalState = try readableData(at: roots.stateURL)
         // Removing startup records is housekeeping, so however many records there are, they never block the
         // undo: past the bound every hook reader shares, they are left to retention.
