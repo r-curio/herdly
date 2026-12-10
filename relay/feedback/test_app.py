@@ -53,11 +53,21 @@ class RelayTests(unittest.TestCase):
         self.assertIn("App details: not included", sent[0]["text"])
         self.assertNotIn("attachments", sent[0])
 
+    def test_diagnostics_are_emailed_only_when_sent(self):
+        sent = []
+        target = relay(sent)
+        post(target, note())
+        self.assertNotIn("Diagnostics", sent[0]["text"])
+        status, _ = post(target, note(diagnostics=["12-10 14:02  Codex: connected"] * app.MAX_DIAGNOSTIC_LINES))
+        self.assertEqual(status, 202)
+        self.assertIn("Diagnostics:\n  12-10 14:02  Codex: connected\n", sent[1]["text"])
+
     def test_malformed_notes_are_refused_and_nothing_is_sent(self):
         sent = []
         target = app.Relay("i@example.com", "s@example.com", sent.append, app.RateLimiter(limit=100))
         for body in [b"not json", b"[]", note(kind="spam"), note(area="x"), note(description="  "),
                      note(description="a" * 5001), note(details=["x" * 201]),
+                     note(diagnostics="text"), note(diagnostics=["x" * 201]), note(diagnostics=["x"] * 201),
                      note(attachments=[{"filename": "a.exe", "contentType": "application/x-msdownload",
                                         "content": "AA=="}]),
                      note(attachments=[{"filename": "a.png", "contentType": "image/png", "content": "!!"}]),

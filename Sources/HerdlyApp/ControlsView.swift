@@ -1754,6 +1754,8 @@ private struct GeneralControls: View {
                 }
             }
 
+            UpdatesSection(updater: model.updater)
+
             SettingsCard {
                 SettingsRow(title: "Uninstall Herdly", detail: nil) {
                     Button(model.uninstalling ? "Uninstalling…" : "Uninstall…", role: .destructive, action: model.confirmUninstall)
@@ -1762,6 +1764,30 @@ private struct GeneralControls: View {
                 }
             }
             .padding(.top, 18)
+        }
+    }
+}
+
+/// Settings › General › Updates (#424): only in a build that can update itself.
+private struct UpdatesSection: View {
+    @ObservedObject var updater: AppUpdater
+
+    var body: some View {
+        if updater.isOn {
+            SettingsHeader("Updates")
+            SettingsCard {
+                SettingsRow(title: "Check for updates daily", detail: nil) {
+                    Toggle("Check for updates daily", isOn: $updater.checksAutomatically)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                }
+                Divider().padding(.horizontal, SettingsStyle.rowInset)
+                SettingsRow(title: UpdatePresentation.status(found: updater.found, lastChecked: updater.lastChecked, now: Date()),
+                            detail: nil) {
+                    Button(UpdatePresentation.buttonTitle(found: updater.found), action: updater.check)
+                }
+            }
         }
     }
 }

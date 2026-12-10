@@ -42,6 +42,8 @@ MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 MAX_BODY_BYTES = MAX_ATTACHMENT_BYTES * 4 // 3 + 256 * 1024
 MAX_DETAIL_LINES = 10
 MAX_DETAIL_LENGTH = 200
+# DiagnosticLog.maximumEntries in Sources/HerdlyCore/Diagnostics.swift.
+MAX_DIAGNOSTIC_LINES = 200
 
 RATE_LIMIT = 5
 RATE_WINDOW_SECONDS = 3600
@@ -100,11 +102,8 @@ def parse_note(body: bytes) -> dict:
     if not isinstance(description, str) or not description.strip() or len(description) > MAX_DESCRIPTION:
         raise Rejected(400, "description missing or too long")
 
-    details = note.get("details")
-    if details is not None:
-        if (not isinstance(details, list) or len(details) > MAX_DETAIL_LINES
-                or not all(isinstance(line, str) and len(line) <= MAX_DETAIL_LENGTH for line in details)):
-            raise Rejected(400, "details malformed")
+    details = parse_lines(note, "details", MAX_DETAIL_LINES)
+    diagnostics = parse_lines(note, "diagnostics", MAX_DIAGNOSTIC_LINES)
 
     attachments = note.get("attachments", [])
     if not isinstance(attachments, list) or len(attachments) > MAX_ATTACHMENTS:
@@ -129,7 +128,17 @@ def parse_note(body: bytes) -> dict:
         clean.append({"filename": safe_filename(filename, content_type), "content": content})
 
     return {"kind": kind, "area": area, "description": description.strip(),
-            "details": details, "attachments": clean}
+            "details": details, "diagnostics": diagnostics, "attachments": clean}
+
+
+def parse_lines(note: dict, key: str, limit: int) -> list[str] | None:
+    """An optional list of short text lines."""
+    lines = note.get(key)
+    if lines is not None:
+        if (not isinstance(lines, list) or len(lines) > limit
+                or not all(isinstance(line, str) and len(line) <= MAX_DETAIL_LENGTH for line in lines)):
+            raise Rejected(400, f"{key} malformed")
+    return lines
 
 
 def safe_filename(name: str, content_type: str) -> str:
@@ -149,6 +158,8 @@ def compose_email(note: dict, sender: str, recipient: str) -> dict:
         parts += ["App details:", *("  " + line for line in note["details"]), ""]
     else:
         parts += ["App details: not included", ""]
+    if note["diagnostics"]:
+        parts += ["Diagnostics:", *("  " + line for line in note["diagnostics"]), ""]
     if note["attachments"]:
         parts.append(f"Screenshots: {len(note['attachments'])} attached")
     email = {"from": sender, "to": [recipient], "subject": subject, "text": "\n".join(parts)}

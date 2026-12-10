@@ -133,6 +133,23 @@ Issue: [Add a native launch-at-login setting](https://github.com/r-curio/herdly/
 
 These observations establish installed behavior only for the recorded artifact and host. A package build or smoke test does not complete this table.
 
+### 3h. Update
+
+Issue: [#424](https://github.com/r-curio/herdly/issues/424). Automated checks cover when updates are allowed and what the diagnostics can contain. The update itself needs the two notarized builds and the test feed from [Releasing](releasing.md#test-an-update). **Not yet run.**
+
+| # | Step | Expected | Result |
+| --- | --- | --- | --- |
+| U1 | Open a source build or an `unsigned-dev` package. | The menu has no Check for Updates and Settings › General has no Updates card. | |
+| U2 | Install the old notarized build (0.0.9) in `/Applications` and open it. Connect Codex and Claude Code, and turn on one terminal. Copy `~/.codex/config.toml`, `~/.codex/hooks.json` and `~/.claude/settings.json` aside. Complete one turn in each agent. | Both completions arrive. The Updates card is there with **Check for updates daily** on. | |
+| U3 | Quit Herdly, run `defaults delete dev.rcurio.herdly SULastCheckTime`, and open it again. | No window opens. Within a minute the menu item reads **Update to 0.1.0**, and Settings reads "Herdly 0.1.0 is available". | |
+| U4 | Choose **Update to 0.1.0**. | Sparkle's window comes to the front with the changelog's notes. Nothing is downloaded yet. | |
+| U5 | Install and relaunch. | Herdly reopens without a Gatekeeper warning. Settings › About shows 0.1.0 and the new build. | |
+| U6 | Compare the three files with the copies. | No change from Herdly; lines an agent rewrote itself don't count. | |
+| U7 | Without restarting the open sessions, complete a turn in each agent, then trigger and allow one Codex CLI or Claude Code request. | Both completions arrive and the request is allowed once. Hooks still deliver. | |
+| U8 | Press Open on a session in the terminal from U2. | It opens without a new Automation prompt. | |
+| U9 | Choose **Check for Updates**. | Sparkle says this is the newest version. | |
+| U10 | Open **Send Feedback**, choose **Show what's sent** under Include diagnostics, turn it on and send a test note. | The lines are events, times and versions only, and the email has the same lines. Needs the updated relay. | |
+
 ## 4. What this does and does not establish
 
 - The build and packaging route is reproducible and machine-checked; the artifact carries a checksum and a manifest naming the commit and toolchain. Reproducible means the same steps and version from the same commit, not byte-identical binaries: two local builds of unchanged app sources produced different `Contents/MacOS/Herdly` hashes while the helper's hash matched, so a checksum identifies one artifact rather than the commit.

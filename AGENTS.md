@@ -132,5 +132,6 @@ Never change the user's real hook or permission configuration merely to run test
 | Persistence | [Restart recovery](docs/restart-recovery.md) |
 | Notch and interaction | [Notch placement](docs/notch-placement.md), [design system](DESIGN.md) |
 | Setup and distribution | [Install](docs/install.md), [MVP acceptance](docs/mvp-acceptance.md) |
+| Updates and releases | [Releasing](docs/releasing.md), [ADR 0029](docs/adr/0029-update-herdly-through-sparkle.md), [changelog](CHANGELOG.md) |
 
 Keep these documents as the detailed sources of truth. Update their facts rather than duplicating long procedures or dated capability inventories here.

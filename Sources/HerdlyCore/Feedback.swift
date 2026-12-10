@@ -80,6 +80,8 @@ public struct FeedbackDraft: Equatable, Sendable {
     public var description = ""
     public private(set) var attachments: [FeedbackAttachment] = []
     public var includeDetails = true
+    /// Off until the user turns it on, for this note only.
+    public var includeDiagnostics = false
 
     public init() {}
 
@@ -157,12 +159,13 @@ public enum FeedbackRelay {
     /// Screenshots can take a while on a slow uplink; still bounded.
     public static let timeout: TimeInterval = 60
 
-    public static func request(draft: FeedbackDraft, details: FeedbackAppDetails?,
+    public static func request(draft: FeedbackDraft, details: FeedbackAppDetails?, diagnostics: [String] = [],
                                endpoint: URL = FeedbackRelay.endpoint) -> URLRequest? {
         guard draft.canSend else { return nil }
         let payload = Payload(
             kind: draft.kind.rawValue, area: draft.area.rawValue, description: draft.trimmedDescription,
             details: draft.includeDetails ? details?.lines : nil,
+            diagnostics: draft.includeDiagnostics && !diagnostics.isEmpty ? diagnostics : nil,
             attachments: draft.attachments.map {
                 Payload.Attachment(filename: $0.filename, contentType: $0.contentType,
                                    content: $0.data.base64EncodedString())
@@ -200,6 +203,7 @@ public enum FeedbackRelay {
         let area: String
         let description: String
         let details: [String]?
+        let diagnostics: [String]?
         let attachments: [Attachment]
     }
 }
