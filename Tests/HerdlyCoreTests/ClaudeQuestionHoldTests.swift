@@ -29,8 +29,26 @@ import Testing
                                               held: hold.deadline(for: "question", expiresAt: 30)) == 120)
 }
 
-private func liveQuestion(_ id: String, in directory: URL, window: Double) -> ClaudeQuestionRequest {
-    let now = Date().timeIntervalSince1970
+/// Time that moves only when the helper sleeps. `events` run once their offset from the start is reached,
+/// as the app's writes would between two polls, however slow the machine is.
+private final class SteppedClock {
+    let start = Date().timeIntervalSince1970
+    private(set) var elapsed = 0.0
+    var events: [(at: Double, run: () -> Void)] = []
+
+    var clock: ClaudeQuestionClock {
+        ClaudeQuestionClock(now: { self.start + self.elapsed }, uptime: { self.elapsed }, sleep: { seconds in
+            self.elapsed += seconds
+            while let next = self.events.first, next.at <= self.elapsed {
+                self.events.removeFirst()
+                next.run()
+            }
+        })
+    }
+}
+
+private func liveQuestion(_ id: String, in directory: URL, window: Double,
+                          now: Double = Date().timeIntervalSince1970) -> ClaudeQuestionRequest {
     let request = ClaudeQuestionRequest(requestID: id, installationID: "install-1", sourceScope: "/root",
                                         eventDirectory: directory.standardizedFileURL.path,
                                         sessionID: "session-1", promptID: "prompt-1", toolUseID: "tool-1",
@@ -55,17 +73,15 @@ private func answer(_ request: ClaudeQuestionRequest, at decidedAt: Double) -> C
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("herdly-question-hold-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let request = liveQuestion("held", in: directory, window: 0.3)
+    let time = SteppedClock()
+    let request = liveQuestion("held", in: directory, window: 0.3, now: time.start)
     #expect(ApprovalHoldStore.publish(ApprovalHoldRecord(requestID: "held", heldUntil: request.publishedAt + 1.2),
                                       to: ClaudeQuestionStore.holdURL(in: directory, id: "held")))
     #expect(ClaudeQuestionStore.heldDeadline(for: request, in: directory) == request.publishedAt + 1.2)
-    let writer = Thread {
-        Thread.sleep(forTimeInterval: 0.6)
-        _ = ClaudeQuestionStore.publish(answer(request, at: Date().timeIntervalSince1970), in: directory)
-    }
-    writer.start()
-    #expect(ClaudeQuestionHelper.awaitAnswer(for: request, in: directory,
-                                             connectionTimeout: 0.2, answerTimeout: 0.3)?.answers.first?.answer == "Blue")
+    time.events = [(0.6, { #expect(ClaudeQuestionStore.publish(answer(request, at: time.start + 0.6), in: directory)) })]
+    #expect(ClaudeQuestionHelper.awaitAnswer(for: request, in: directory, connectionTimeout: 0.2, answerTimeout: 0.3,
+                                             clock: time.clock)?.answers.first?.answer == "Blue")
+    #expect(time.elapsed >= 0.6 && time.elapsed < 1.2)
 }
 
 @Test func aMalformedOrMismatchedQuestionHoldLeavesTheBaseDeadlineAndExpiryAnswersNothing() throws {
@@ -78,17 +94,17 @@ private func answer(_ request: ClaudeQuestionRequest, at decidedAt: Double) -> C
         .write(to: ClaudeQuestionStore.holdURL(in: directory, id: "malformed"))
     #expect(ClaudeQuestionStore.heldDeadline(for: malformed, in: directory) == malformed.expiresAt)
 
-    let mismatched = liveQuestion("mismatched", in: directory, window: 0.2)
+    let time = SteppedClock()
+    let mismatched = liveQuestion("mismatched", in: directory, window: 0.2, now: time.start)
     #expect(ApprovalHoldStore.publish(ApprovalHoldRecord(requestID: "other", heldUntil: mismatched.publishedAt + 5),
                                       to: ClaudeQuestionStore.holdURL(in: directory, id: "mismatched")))
     #expect(ClaudeQuestionStore.heldDeadline(for: mismatched, in: directory) == mismatched.expiresAt)
 
     // No answer arrives: the helper returns nothing once the base window passes, and a hold far
     // past the cap is bounded to two minutes from publish rather than honoured.
-    let started = Date()
-    #expect(ClaudeQuestionHelper.awaitAnswer(for: mismatched, in: directory,
-                                             connectionTimeout: 0.1, answerTimeout: 0.2) == nil)
-    #expect(Date().timeIntervalSince(started) < 1)
+    #expect(ClaudeQuestionHelper.awaitAnswer(for: mismatched, in: directory, connectionTimeout: 0.1, answerTimeout: 0.2,
+                                             clock: time.clock) == nil)
+    #expect(time.elapsed >= 0.19 && time.elapsed < 1)
     let capped = liveQuestion("capped", in: directory, window: 0.2)
     #expect(ApprovalHoldStore.publish(ApprovalHoldRecord(requestID: "capped", heldUntil: capped.publishedAt + 10_000),
                                       to: ClaudeQuestionStore.holdURL(in: directory, id: "capped")))
@@ -124,21 +140,18 @@ private func answer(_ request: ClaudeQuestionRequest, at decidedAt: Double) -> C
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("herdly-question-hold-mid-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let request = liveQuestion("mid", in: directory, window: 0.3)
+    let time = SteppedClock()
+    let request = liveQuestion("mid", in: directory, window: 0.3, now: time.start)
     // No hold when the helper starts; the app writes one 0.1 s in, and the answer lands at 0.6 s,
     // after the 0.3 s base window and inside the hold.
-    let writer = Thread {
-        Thread.sleep(forTimeInterval: 0.1)
-        _ = ApprovalHoldStore.publish(ApprovalHoldRecord(requestID: "mid", heldUntil: request.publishedAt + 1.2),
-                                      to: ClaudeQuestionStore.holdURL(in: directory, id: "mid"))
-        Thread.sleep(forTimeInterval: 0.5)
-        _ = ClaudeQuestionStore.publish(answer(request, at: Date().timeIntervalSince1970), in: directory)
-    }
-    writer.start()
-    let started = Date()
-    #expect(ClaudeQuestionHelper.awaitAnswer(for: request, in: directory,
-                                             connectionTimeout: 0.2, answerTimeout: 0.3)?.answers.first?.answer == "Blue")
-    #expect(Date().timeIntervalSince(started) < 1.2)
+    time.events = [
+        (0.1, { #expect(ApprovalHoldStore.publish(ApprovalHoldRecord(requestID: "mid", heldUntil: request.publishedAt + 1.2),
+                                                  to: ClaudeQuestionStore.holdURL(in: directory, id: "mid"))) }),
+        (0.6, { #expect(ClaudeQuestionStore.publish(answer(request, at: time.start + 0.6), in: directory)) })
+    ]
+    #expect(ClaudeQuestionHelper.awaitAnswer(for: request, in: directory, connectionTimeout: 0.2, answerTimeout: 0.3,
+                                             clock: time.clock)?.answers.first?.answer == "Blue")
+    #expect(time.elapsed >= 0.6 && time.elapsed < 1.2)
 }
 
 @Test func pendingKeepsAHeldQuestionPastItsBaseWindowAndCleansItsHoldOnExpiry() throws {
@@ -198,7 +211,8 @@ private func answer(_ request: ClaudeQuestionRequest, at decidedAt: Double) -> C
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     // Published 119.7 s ago with a window ending 0.2 s from now, so the helper's cap (publish +
     // 2 min + the 1 s lead) is 1.3 s away. The hold asks for far longer; no answer is sent.
-    let now = Date().timeIntervalSince1970
+    let time = SteppedClock()
+    let now = time.start
     let request = ClaudeQuestionRequest(requestID: "cap-wait", installationID: "install-1", sourceScope: "/root",
                                         eventDirectory: directory.standardizedFileURL.path,
                                         sessionID: "session-1", promptID: "prompt-1", toolUseID: "tool-1",
@@ -212,10 +226,8 @@ private func answer(_ request: ClaudeQuestionRequest, at decidedAt: Double) -> C
                                         in: directory))
     #expect(ApprovalHoldStore.publish(ApprovalHoldRecord(requestID: "cap-wait", heldUntil: now + 10_000),
                                       to: ClaudeQuestionStore.holdURL(in: directory, id: "cap-wait")))
-    let started = Date()
-    #expect(ClaudeQuestionHelper.awaitAnswer(for: request, in: directory,
-                                             connectionTimeout: 0.2, answerTimeout: 10) == nil)
-    let waited = Date().timeIntervalSince(started)
-    #expect(waited > 1)
-    #expect(waited < 2)
+    #expect(ClaudeQuestionHelper.awaitAnswer(for: request, in: directory, connectionTimeout: 0.2, answerTimeout: 10,
+                                             clock: time.clock) == nil)
+    #expect(time.elapsed > 1)
+    #expect(time.elapsed < 2)
 }

@@ -575,6 +575,19 @@ public enum ClaudeQuestionStore {
     }
 }
 
+/// The time `ClaudeQuestionHelper.awaitAnswer` waits by, so tests can step it instead of racing a thread.
+struct ClaudeQuestionClock {
+    /// Seconds since 1970, as records carry.
+    var now: () -> TimeInterval
+    var uptime: () -> TimeInterval
+    var sleep: (TimeInterval) -> Void
+
+    static var system: ClaudeQuestionClock {
+        ClaudeQuestionClock(now: { Date().timeIntervalSince1970 }, uptime: { ProcessInfo.processInfo.systemUptime },
+                            sleep: { Thread.sleep(forTimeInterval: $0) })
+    }
+}
+
 /// The helper waits for an app receipt and then accepts one exact answer. Any uncertainty falls
 /// through to Claude's own question UI by returning nil, and so does an exact hand-back (#411):
 /// Open on the card stops the wait at once instead of at the deadline.
@@ -582,16 +595,22 @@ public enum ClaudeQuestionHelper {
     public static func awaitAnswer(for request: ClaudeQuestionRequest, in directory: URL,
                                    connectionTimeout: TimeInterval = ClaudeQuestionTiming.connectionTimeout,
                                    answerTimeout: TimeInterval = ClaudeQuestionTiming.answerTimeout) -> ClaudeQuestionAnswer? {
+        awaitAnswer(for: request, in: directory, connectionTimeout: connectionTimeout, answerTimeout: answerTimeout,
+                    clock: .system)
+    }
+
+    static func awaitAnswer(for request: ClaudeQuestionRequest, in directory: URL, connectionTimeout: TimeInterval,
+                            answerTimeout: TimeInterval, clock: ClaudeQuestionClock) -> ClaudeQuestionAnswer? {
         func refreshLiveness() -> Bool {
             ClaudeQuestionStore.publish(ClaudeQuestionLiveness(
                 requestID: request.requestID, installationID: request.installationID,
                 sourceScope: request.sourceScope, eventDirectory: request.eventDirectory,
                 sessionID: request.sessionID, promptID: request.promptID,
-                toolUseID: request.toolUseID, heartbeatAt: Date().timeIntervalSince1970), in: directory)
+                toolUseID: request.toolUseID, heartbeatAt: clock.now()), in: directory)
         }
 
         guard refreshLiveness() else { return nil }
-        let connectionDeadline = ProcessInfo.processInfo.systemUptime + connectionTimeout
+        let connectionDeadline = clock.uptime() + connectionTimeout
         var receipt: ClaudeQuestionReceipt?
         repeat {
             guard refreshLiveness() else { return nil }
@@ -603,25 +622,25 @@ public enum ClaudeQuestionHelper {
                candidate.eventDirectory == directory.standardizedFileURL.path,
                candidate.receivedAt.isFinite,
                candidate.receivedAt >= request.publishedAt,
-               candidate.receivedAt <= Date().timeIntervalSince1970,
+               candidate.receivedAt <= clock.now(),
                candidate.receivedAt <= request.expiresAt,
                candidate.expiresAt >= candidate.receivedAt,
                candidate.expiresAt <= request.expiresAt {
                 receipt = candidate
                 break
             }
-            Thread.sleep(forTimeInterval: ClaudeQuestionTiming.pollInterval)
-        } while ProcessInfo.processInfo.systemUptime < connectionDeadline
+            clock.sleep(ClaudeQuestionTiming.pollInterval)
+        } while clock.uptime() < connectionDeadline
         guard let receipt else { return nil }
 
-        let started = ProcessInfo.processInfo.systemUptime
+        let started = clock.uptime()
         let baseDeadline = min(started + answerTimeout,
-                               started + max(0, receipt.expiresAt - Date().timeIntervalSince1970))
+                               started + max(0, receipt.expiresAt - clock.now()))
         // A hover hold moves the deadline later by what it adds to the receipt's, re-read on every
         // poll and never past two minutes from publish (ADR 0020). Expiry answers nothing.
         var heldUntil = max(receipt.expiresAt, ClaudeQuestionStore.heldDeadline(for: request, expiresAt: receipt.expiresAt,
                                                                                 in: directory))
-        while ProcessInfo.processInfo.systemUptime
+        while clock.uptime()
                 < min(baseDeadline + (heldUntil - receipt.expiresAt), started + ApprovalTiming.helperWaitBound) {
             guard refreshLiveness() else { return nil }
             heldUntil = max(heldUntil, ClaudeQuestionStore.heldDeadline(for: request, expiresAt: receipt.expiresAt,
@@ -638,16 +657,16 @@ public enum ClaudeQuestionHelper {
                answer.decidedAt.isFinite,
                answer.decidedAt >= receipt.receivedAt,
                answer.decidedAt <= heldUntil,
-               answer.decidedAt <= Date().timeIntervalSince1970,
+               answer.decidedAt <= clock.now(),
                ClaudeQuestionAnswerPolicy.accepts(request: request, answer: answer) {
                 return answer
             }
             // Checked after the answer, so an answer already written wins over a later hand-back.
             if let handBack = ClaudeQuestionStore.handBack(for: request.requestID, in: directory),
-               handBack.handsBack(request, in: directory, now: Date().timeIntervalSince1970) {
+               handBack.handsBack(request, in: directory, now: clock.now()) {
                 return nil
             }
-            Thread.sleep(forTimeInterval: ClaudeQuestionTiming.pollInterval)
+            clock.sleep(ClaudeQuestionTiming.pollInterval)
         }
         return nil
     }
