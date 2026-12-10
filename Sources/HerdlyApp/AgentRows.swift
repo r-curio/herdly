@@ -40,9 +40,7 @@ struct CodexAgentRow: View {
             Button("Review Again", action: model.refreshSetup)
             if let plan = readyPlan, plan.requiresConfigure {
                 Button("Show Setup Changes…") {
-                    let hooks = String(data: plan.hooksChange, encoding: .utf8) ?? "(unreadable)"
-                    sheet = SetupPreview(title: "Codex setup changes",
-                                         text: "config.toml\n\(plan.configChange)\n\nhooks.json\n\(hooks)\n\nhelper command\n\(plan.helperCommand)")
+                    sheet = .codexChanges(plan)
                 }
             }
             Button("Show Diagnostics…") {
@@ -111,11 +109,7 @@ struct ClaudeAgentRows: View {
                 Button("Review Again", action: setup.refresh)
                     .accessibilityLabel("Review Claude setup for \(root.displayPath)")
                 Button("Show Setup Changes…") {
-                    sheet = SetupPreview(title: "Claude Code setup changes for \(root.displayPath)",
-                                         text: AgentDiagnostics.claudeSetupChanges(
-                                             plan, settingsPath: root.settingsPath, helperPath: root.helperPath,
-                                             eventsPath: root.eventsPath, statePath: root.statePath,
-                                             backupsPath: root.backupsPath, usageInstalled: root.usageInstalled))
+                    sheet = .claudeChanges(plan, root)
                 }
                 .accessibilityLabel("Show Claude setup changes for \(root.displayPath)")
             }
@@ -139,6 +133,23 @@ struct ClaudeAgentRows: View {
                                 usage: AgentSummary.claudeUsage(root.usage, status: root.usageStatus,
                                                                 now: Date().timeIntervalSince1970),
                                 activeSessions: root.activeSessionStatus.displayText)
+    }
+}
+
+/// The exact setup changes, for Settings' Show Setup Changes… and onboarding's Show Full Text.
+extension SetupPreview {
+    static func codexChanges(_ plan: CodexSetupPlan) -> SetupPreview {
+        let hooks = String(data: plan.hooksChange, encoding: .utf8) ?? "(unreadable)"
+        return SetupPreview(title: "Codex setup changes",
+                            text: "config.toml\n\(plan.configChange)\n\nhooks.json\n\(hooks)\n\nhelper command\n\(plan.helperCommand)")
+    }
+
+    static func claudeChanges(_ plan: ClaudeSetupPlan, _ root: ClaudeSetupModel.Root) -> SetupPreview {
+        SetupPreview(title: "Claude Code setup changes for \(root.displayPath)",
+                     text: AgentDiagnostics.claudeSetupChanges(
+                         plan, settingsPath: root.settingsPath, helperPath: root.helperPath,
+                         eventsPath: root.eventsPath, statePath: root.statePath,
+                         backupsPath: root.backupsPath, usageInstalled: root.usageInstalled))
     }
 }
 
@@ -277,14 +288,17 @@ private struct AgentRowBadgeView: View {
 
 /// The app's own icon at 22pt with 5pt corners (A2), or the symbol tile the cards used before when the
 /// app isn't installed. Hidden from VoiceOver; the row's label names the agent.
-private struct AgentAppIcon: View {
+struct AgentAppIcon: View {
     let agent: AgentSource
+    var cornerRadius: CGFloat = 5
+    /// Draws the icon this much past each edge, to crop the clear margin macOS leaves around an app's icon.
+    var bleed: CGFloat = 0
     @State private var icon: NSImage?
 
     var body: some View {
         Group {
             if let icon {
-                Image(nsImage: icon).resizable().interpolation(.high)
+                Image(nsImage: icon).resizable().interpolation(.high).padding(-bleed)
             } else {
                 let (symbol, tile): (String, Color) = agent == .codex
                     ? ("terminal", SettingsStyle.codexTile) : ("sparkle", SettingsStyle.claudeTile)
@@ -295,7 +309,7 @@ private struct AgentAppIcon: View {
                     .background(tile)
             }
         }
-        .clipShape(.rect(cornerRadius: 5, style: .continuous))
+        .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
         .accessibilityHidden(true)
         .task { icon = await AgentAppIcons.icon(for: agent) }
     }

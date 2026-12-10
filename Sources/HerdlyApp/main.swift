@@ -530,7 +530,11 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     private var appliedGhosttyEnabled = false
     private var ghosttyStartupRetries = 0
     static let ghosttyEnabledKey = TerminalHost.ghostty.defaultsKey
-    static let ghosttyOfferedKey = "ghosttyFirstRunOffered"
+    /// The first-launch window while it is open (Companion+Onboarding.swift, #516).
+    var onboarding: OnboardingWindowController?
+    /// True while onboarding waits for Connect: terminals aren't started, sessions aren't scanned, the
+    /// Codex daemon isn't contacted and `gh` doesn't run (`releaseOnboardingHold`).
+    var onboardingHold = false
 
     private func claudeApprovalRootKey(sourceScope: String, events: URL, installationID: String) -> ClaudeApprovalRootKey {
         ClaudeApprovalRootKey(sourceScope: sourceScope,
@@ -1089,13 +1093,16 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
         daemonClient.onDisconnect = { [weak self] in self?.daemonBook.disconnect() }
         if let mode = previewMode { seedPreview(mode) }
         updateNotchDisplayChoices()
+        onboardingHold = onboardingLaunch().showsOnboarding
         refresh()
         refreshSetup()
         // The switch's default waits on whether `gh` is signed in (#417); with the switch off nothing runs.
-        if previewMode == nil, !CommandLine.arguments.contains("--smoke-test") { workStatus.refreshCLI() }
-        // A first/unconfigured launch should explain setup immediately. Once state
-        // exists, refresh can keep the normal quiet launch behavior.
-        if previewMode == nil, launchAtLogin.shouldOpenUnconfiguredControls,
+        if previewMode == nil, !CommandLine.arguments.contains("--smoke-test"), !onboardingHold { workStatus.refreshCLI() }
+        // The first launch opens onboarding instead of Settings (#516). A later launch without Codex
+        // setup opens Settings; once state exists, refresh can keep the normal quiet launch behavior.
+        if onboardingHold {
+            showOnboarding()
+        } else if previewMode == nil, launchAtLogin.shouldOpenUnconfiguredControls,
            !FileManager.default.fileExists(atPath: setupRoots.stateURL.path) { showControls() }
         if CommandLine.arguments.contains("--smoke-test") {
             precondition(QuestionCardStyle.fontsRegistered, "Bundled question fonts must load from the packaged app")
@@ -1138,6 +1145,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
             precondition(feedback.isOpen, "Send Feedback must open its window")
             feedback.close()
             precondition(!feedback.isOpen)
+            checkOnboardingWindow()
             print("Herdly controls-window smoke check passed.")
             app.terminate(nil)
         }
@@ -1148,12 +1156,17 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
         startGhosttyControls()
     }
 
-    /// Restores every host's remembered switch, then resumes remembered Ghostty controls or offers
-    /// them once on the first interactive launch. Preview and probe launches never read the saved
-    /// choices, so every host stays off.
-    private func startGhosttyControls() {
-        guard previewMode == nil,
-              !["--smoke-test", "--setup-probe", "--placement-probe"].contains(where: CommandLine.arguments.contains) else { return }
+    /// A launch that is neither a preview nor a probe.
+    var interactiveLaunch: Bool {
+        previewMode == nil
+            && !["--smoke-test", "--setup-probe", "--placement-probe"].contains(where: CommandLine.arguments.contains)
+    }
+
+    /// Restores every host's remembered switch, then resumes remembered Ghostty controls. Preview and
+    /// probe launches never read the saved choices, so every host stays off. While onboarding waits for
+    /// Connect nothing starts; `releaseOnboardingHold` calls this again.
+    func startGhosttyControls() {
+        guard interactiveLaunch, !onboardingHold else { return }
         observeGhosttyLaunches()
         let defaults = UserDefaults.standard
         restoreHostSwitches(defaults)
@@ -1176,10 +1189,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
             let access = await Task.detached { GhosttyAutomationPermission.check(askIfNeeded: false) }.value
             if access == .denied, !ghosttyEnabled { ghosttyAccess = access }
         }
-        guard GhosttyControlsPolicy.shouldOfferFirstRun(offeredBefore: defaults.bool(forKey: Companion.ghosttyOfferedKey),
-                                                        storedPreference: stored) else { return }
-        // Ask after launch finishes, on the controls window, so the notch keeps refreshing.
-        DispatchQueue.main.async { [weak self] in self?.offerGhosttyControls() }
     }
 
     /// Every switch but Ghostty's, whose Automation flow below restores it. Writes back herdr's
@@ -1196,25 +1205,13 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
         hostSwitches = switches
     }
 
-    /// Herdly's own explanation before macOS's one-time Automation prompt, so Not Now leaves that
-    /// prompt unused. A sheet, not `runModal`, so the refresh timer and approval cards keep running.
-    private func offerGhosttyControls() {
-        showControls()
-        guard let window = controls else { return }
-        let alert = NSAlert()
-        alert.messageText = "Use Ghostty with Herdly?"
-        alert.informativeText = "Herdly can bring you back to the exact Ghostty tab for a Codex or Claude session, and relay the option you pick for a question. macOS will ask you to allow Herdly to control Ghostty. You can change this later in Settings › Terminals."
-        alert.addButton(withTitle: "Enable Ghostty Controls")
-        alert.addButton(withTitle: "Not Now")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            Task { @MainActor in
-                guard let self else { return }
-                // Recorded on an answer, so quitting with the sheet open offers it again next launch.
-                UserDefaults.standard.set(true, forKey: Companion.ghosttyOfferedKey)
-                guard response == .alertFirstButtonReturn else { return }
-                self.ghosttyEnabled = true
-                self.ghosttyChanged(true)
-            }
+    /// Whether a check of macOS's Automation consent for `host`, which may be showing its prompt, is open.
+    func automationCheckOpen(_ host: TerminalHost) -> Bool {
+        switch host {
+        case .ghostty: probingGhosttyAccess
+        case .iTerm2: iTerm2.probing
+        case .terminalApp: terminalApp.probing
+        case .wezTerm, .rex, .herdrApp, .tmux, .zellij, .herdr: false
         }
     }
 
@@ -1385,6 +1382,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     }
 
     @objc func showControls() {
+        // Choosing Settings while onboarding waits makes Settings work in full.
+        releaseOnboardingHold()
         refreshLaunchAtLogin()
         updateNotchDisplayChoices()
         if controls == nil {
@@ -1483,7 +1482,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showControls()
+        if let onboarding { onboarding.show() } else { showControls() }
         return true
     }
 
@@ -1570,7 +1569,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     func scanReminders() {
         let now = ProcessInfo.processInfo.systemUptime
         let hasClaudeInventoryRoot = claude.roots.contains { $0.capabilities.supported }
-        guard previewMode == nil, (!eventsPath.isEmpty || hasClaudeInventoryRoot), !scanning else { return }
+        guard previewMode == nil, !onboardingHold, (!eventsPath.isEmpty || hasClaudeInventoryRoot), !scanning else { return }
         // Evidence taken on a tick that does not scan stays pending in the schedule (#306).
         let watched = hookScanDirectories
         let evidence = HookEventListing.changes.takeScanEvidence(for: watched)
@@ -2030,7 +2029,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
                }) {
                 daemonClient.pollThreadsSoon()
             }
-            daemonClient.tick(now: ProcessInfo.processInfo.systemUptime)
+            if !onboardingHold { daemonClient.tick(now: ProcessInfo.processInfo.systemUptime) }
             if daemonStatus != daemonClient.statusText { daemonStatus = daemonClient.statusText }
             writeDaemonReportAndQuitIfRequested()
         }

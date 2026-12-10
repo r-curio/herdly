@@ -498,7 +498,7 @@ struct SetupPreview: Identifiable {
     var id: String { title }
 }
 
-private struct SetupPreviewSheet: View {
+struct SetupPreviewSheet: View {
     let preview: SetupPreview
     @Environment(\.dismiss) private var dismiss
 

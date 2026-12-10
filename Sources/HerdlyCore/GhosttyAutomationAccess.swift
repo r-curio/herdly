@@ -23,7 +23,7 @@ public enum GhosttyAutomationAccess: Equatable, Sendable {
     }
 }
 
-/// The remembered Ghostty controls preference and its first-launch offer.
+/// The remembered Ghostty controls preference.
 public enum GhosttyControlsPolicy {
     public enum Outcome: Equatable, Sendable {
         /// Access is granted; controls may read Ghostty's tabs.
@@ -59,11 +59,5 @@ public enum GhosttyControlsPolicy {
         case .denied, .ghosttyNotRunning: .applyAccess
         case .granted, .consentRequired, .unknown: .retry
         }
-    }
-
-    /// Offer Ghostty controls once, only before the user has ever chosen. Callers skip preview and
-    /// probe launches before asking.
-    public static func shouldOfferFirstRun(offeredBefore: Bool, storedPreference: Bool?) -> Bool {
-        !offeredBefore && storedPreference == nil
     }
 }
