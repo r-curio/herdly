@@ -29,9 +29,8 @@ enum AgentUpdateRunner {
     static func run(_ command: AgentUpdateCommand, limit: TimeInterval = AgentUpdateRequirements.timeLimit)
         -> AgentUpdateRunResult {
         guard FileManager.default.isExecutableFile(atPath: command.executable) else { return .couldNotStart }
-        var outputPipe: [Int32] = [-1, -1], errorPipe: [Int32] = [-1, -1]
-        guard pipe(&outputPipe) == 0 else { return .couldNotStart }
-        guard pipe(&errorPipe) == 0 else {
+        guard let outputPipe = pipeClosingOnExec() else { return .couldNotStart }
+        guard let errorPipe = pipeClosingOnExec() else {
             close(outputPipe[0]); close(outputPipe[1])
             return .couldNotStart
         }
@@ -69,6 +68,17 @@ enum AgentUpdateRunner {
         killpg(pid, SIGKILL)
         _ = waitForExit(pid, until: .distantFuture, reap: true)
         return .timedOut
+    }
+
+    /// A new pipe, read end first, with both ends close-on-exec; nil when none can be made. Foundation's
+    /// `Process` keeps inherited descriptors, so without it a process another thread starts meanwhile
+    /// could hold the write end and keep the reader from seeing EOF after the command exits (#434).
+    /// `spawnGroup` dup2s the write ends onto the command's stdout and stderr, which clears the flag there.
+    static func pipeClosingOnExec() -> [Int32]? {
+        var ends: [Int32] = [-1, -1]
+        guard pipe(&ends) == 0 else { return nil }
+        ends.forEach { _ = fcntl($0, F_SETFD, FD_CLOEXEC) }
+        return ends
     }
 
     enum Wait: Equatable {
