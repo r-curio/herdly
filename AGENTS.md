@@ -4,7 +4,7 @@
 
 Herdly is a native macOS companion for a developer running several local Codex and Claude Code sessions while working in other apps. One shared notch shows work in progress, questions, approval requests, and completions, with actions for returning to the originating session. The user continues launching and using each agent normally; the agents must remain usable when Herdly is closed or unavailable.
 
-Herdly started with Codex desktop and Codex CLI in unsplit Ghostty tabs. The supported surfaces are now the Codex desktop app; Codex CLI and Claude Code in iTerm2, Terminal.app, WezTerm and Ghostty tabs, Rex blocks and Herdr app terminals, and tmux, Zellij and herdr panes hosted in them; and Claude Code sessions in Claude Desktop's Code tab. Each host has its own switch in Settings. The scope and its exclusions are in [Product behavior](docs/product.md#initial-supported-surfaces). Remote and SSH sessions, other agents, the other terminals and editors listed there, split-pane targeting outside Rex and the Herdr app, and other operating systems are outside the scope. Exact Codex desktop conversation focus remains deferred; opening a task is not proof that its result was read.
+The supported surfaces are the Codex desktop app; Codex CLI and Claude Code in iTerm2, Terminal.app, WezTerm and Ghostty tabs, Rex blocks and Herdr app terminals, and tmux, Zellij and herdr panes hosted in them; and Claude Code sessions in Claude Desktop's Code tab. Each host has its own switch in Settings. The scope and its exclusions are in [Product behavior](docs/product.md#initial-supported-surfaces). Remote and SSH sessions, other agents, the other terminals and editors listed there, split-pane targeting outside Rex and the Herdr app, and other operating systems are outside the scope. Exact Codex desktop conversation focus remains deferred; opening a task is not proof that its result was read.
 
 ### Sources of truth
 
@@ -28,10 +28,10 @@ Agreed behavior is authoritative. Older README summaries, dated investigations, 
 - **Attention:** one shared notch on the active display. Agreed visibility keeps it available across foreground apps; notification eligibility and acknowledgment have separate rules. Follow the placement contract for display-specific behavior.
 - **Queue:** actionable approvals, unanswered questions, handed-back requests, unknown Claude waiting sessions, unacknowledged completions, status-unavailable Claude sessions, then running work; oldest arrival first within each group, except live approvals, which go soonest deadline first. The default sort is "By need"; "Newest first" reorders everything below live approvals and waiting questions. Working and to-check counts are distinct. Queue order never serializes Codex execution.
 - **Approval:** only the user's explicit allow-once or deny choice produces a decision. Each request has its own 30-second deadline from receipt. Only the pointer resting on the notch pauses it, never past 2 minutes from receipt (ADR 0020); queue position, retries, and display changes never extend it. Timeout, error, disconnect, or uncertainty hands back with no decision.
-- **Handoff:** after handoff, offer only Open in Codex. Retain the reminder until matching resolution evidence arrives; its presence does not prove Codex still needs permission. Desktop approvals remain native until their transport and handoff policy are verified.
+- **Handoff:** after handoff, offer only the originating agent's Open action (Open in Codex or Open in Claude). Retain the reminder until matching resolution evidence arrives; its presence does not prove the agent still needs permission. Desktop approvals remain native until their transport and handoff policy are verified.
 - **Identity:** distinguish source, session, turn, request/call, completion, and live approval interaction. A project directory, title, command string, or foreground app alone cannot identify the intended action.
 - **Targeting:** revalidate the exact target before navigation or input. Missing, duplicate, or split targets never select a tab or pane; Open may only raise the session's terminal app (Open fallback, ADR 0015). Closed sessions and unreadable hosts return unavailable. Never send input to an arbitrary terminal.
-- **Questions:** relay only the option the user chose, through a supported route with a fresh pending-request check. The Ghostty question-key exception in ADR 0006 does not permit keystroke approvals. Consult ADR 0007 for daemon questions.
+- **Questions:** relay only the option the user chose, through a supported route with a fresh pending-request check. Typed input (ADRs 0006, 0010 and 0017) never carries an approval. Consult ADR 0007 for daemon questions.
 - **Acknowledgment:** require explicit dismissal or source-specific evidence defined in the product docs. Desktop activation and navigation alone acknowledge nothing. Clearing one item preserves other turns and requests.
 - **Recovery:** restore uncertain completions silently. Persisted requests cannot recreate a live approval connection or active decision controls.
 - **Presentation:** preserve unknown states, label shortened commands, expose full details, and show Codex's reason/name only when provided. Sending a decision or prompt does not establish execution or acknowledgment.
@@ -44,7 +44,7 @@ The project is a Swift 6 package targeting macOS 14 or later. [Package.swift](Pa
 | --- | --- |
 | `Sources/HerdlyCore/` | Session/attention models, deterministic transitions, matching, bounded record decoding, persistence formats, and safe file access. Keep AppKit, sockets, and process orchestration outside this target. |
 | `Sources/HerdlyApp/` | SwiftUI content, AppKit panels/windows, main-actor state ownership, native navigation, integration clients, and storage locations. |
-| `Sources/HerdlyHook/` | Decode hook input, deliver events, arbitrate one request outcome, and emit Codex-compatible output. |
+| `Sources/HerdlyHook/` | Decode hook input, deliver events, arbitrate one request outcome, and emit the hook output Codex or Claude Code expects. |
 | `Tests/HerdlyCoreTests/` | Swift Testing checks for state, identity, records, and integration boundaries. |
 | `scripts/` | Build/package scripts, capability probes, and isolated integration labs. Read a lab before executing it. |
 | `docs/` | Product contracts, decisions, runbooks, and durable evidence. |
@@ -74,7 +74,7 @@ Use native macOS and standard library facilities first. Add dependencies or abst
 ### Scripts and records
 
 - Prefer existing Python standard-library and POSIX shell patterns. Quote paths, propagate failures, bound waits, and use explicit lab paths instead of personal paths in application code.
-- Keep protocol stdout clean; diagnostics must not corrupt Codex-compatible helper output.
+- Keep protocol stdout clean; diagnostics must not corrupt the helper's hook output.
 - Store only metadata required by the feature. Redact secrets and unrelated conversation content before committing evidence.
 - Keep binaries, caches, personal configuration, and transient lab output out of commits; follow [.gitignore](.gitignore).
 
@@ -124,9 +124,9 @@ Never change the user's real hook or permission configuration merely to run test
 | Changing or investigating | Read first |
 | --- | --- |
 | Desktop events | [Desktop integration](docs/desktop-live-integration.md), [desktop read state](docs/desktop-read-state.md) |
-| CLI targeting | [CLI integration](docs/cli-notch-integration.md), ADRs 0004–0005 in [decisions](docs/adr) |
+| CLI targeting | [CLI integration](docs/cli-notch-integration.md), ADRs 0004–0005, 0008–0009, 0011–0016 and 0026 in [decisions](docs/adr) |
 | Approvals and reminders | [Approval reconciliation](docs/approval-reconciliation.md), [product behavior](docs/product.md) |
-| Questions and daemon responses | [User-input requests](docs/user-input-requests.md), ADRs 0006–0007 in [decisions](docs/adr) |
+| Questions and daemon responses | [User-input requests](docs/user-input-requests.md), ADRs 0006–0007, 0010, 0017 and 0021 in [decisions](docs/adr) |
 | Follow-up prompts | [Session replies](docs/session-replies.md); verify transport scope and live evidence separately |
 | Discovery, names, read state | [Discovery](docs/session-discovery.md), [thread names](docs/thread-names.md), [desktop read state](docs/desktop-read-state.md) |
 | Persistence | [Restart recovery](docs/restart-recovery.md) |

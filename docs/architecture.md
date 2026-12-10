@@ -25,7 +25,7 @@ The hook helper and the app never share a socket: the helper writes hook records
 | --- | --- | --- |
 | Core | Session activity, attention items, acknowledgments, deterministic event transitions, bounded record formats and their safe file access | AppKit, sockets, process launch, permission transport |
 | macOS app | Notch, sound, focus observation, navigation, storage locations, integration coordination | Starting or supervising the user's Codex sessions |
-| Hook helper | Decode Codex input, deliver bounded messages, arbitrate one permission response, emit Codex-compatible output | UI, conversation history, persistent permission rules |
+| Hook helper | Decode Codex and Claude Code hook input, deliver bounded messages, arbitrate one request outcome, emit the hook output that agent expects | UI, conversation history, persistent permission rules |
 
 Launch-at-login registration is a macOS app responsibility. The app maps `SMAppService.mainApp.status` into platform-neutral presentation state in HerdlyCore, but ServiceManagement registration and System Settings navigation stay in HerdlyApp. No duplicate enabled preference, login helper, or launch-agent plist is introduced.
 
