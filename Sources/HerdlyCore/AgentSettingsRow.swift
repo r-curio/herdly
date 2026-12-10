@@ -1,7 +1,7 @@
 import Foundation
 
 /// The pill beside an agent's name in Settings › Agents (#481, Paper "Agents tab like Terminals", A6):
-/// the Terminals badges, plus Restart required while a new session has yet to load Herdly's hooks.
+/// the Terminals badges, plus Restart required while a session has yet to load Herdly's hooks.
 public enum AgentRowBadge: Equatable, Sendable {
     case ready
     case restartRequired

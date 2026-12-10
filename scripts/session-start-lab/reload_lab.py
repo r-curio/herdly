@@ -5,10 +5,12 @@ Each case starts Claude on a pty in an isolated CLAUDE_CONFIG_DIR with no hooks,
 writes settings.json once and keeps using the same process. Prints one JSON line per case.
   reload_lab.py herdly   Herdly's own setup, with settings.json present or absent before, at several delays
   reload_lab.py full     the same, then a tool, an approval, /clear and /exit: every event that arrives
+  reload_lab.py connect  Herdly's connection status before setup's first event and after it, in one process (#519)
   reload_lab.py stream   Claude Desktop's bundled Claude Code over stream-json pipes: its binary and mode, not the app
   reload_lab.py extras   env and statusLine added by the lab in the same single write as a hook
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -85,6 +87,26 @@ def full():
             lab.close()
 
 
+def connect():
+    for before in ({"theme": "dark"}, None):
+        lab, session = running(before)
+        try:
+            def status():
+                return lab.configure("status").split("(")[0]
+            after_setup = lab.configure().split("(")[0]
+            time.sleep(3)
+            idle, idle_events = status(), names(lab.records())
+            turn(lab, session, "after setup")
+            records = lab.records()
+            print(json.dumps({
+                "settings_before": before is not None, "after_setup": after_setup, "idle_3s": idle,
+                "events_while_idle": idle_events, "after_next_prompt": status(), "events": names(records),
+                "same_process": os.waitpid(session.pid, os.WNOHANG) == (0, 0),
+                "processes_started": len(lab.sessions), "sessions": len({r["session_id"] for r in records})}), flush=True)
+        finally:
+            lab.close()
+
+
 def extras():
     # The third case leaves the title setting out, as a control for the OSC title count.
     for before, title in (({"theme": "dark"}, True), (None, True), ({"theme": "dark"}, False)):
@@ -149,4 +171,4 @@ def stream():
 if __name__ == "__main__":
     build()
     print(json.dumps({"claude": version(CLAUDE)}))
-    {"herdly": herdly, "full": full, "stream": stream, "extras": extras}[sys.argv[1]]()
+    {"herdly": herdly, "full": full, "connect": connect, "stream": stream, "extras": extras}[sys.argv[1]]()

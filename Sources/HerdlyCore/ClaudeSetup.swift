@@ -104,6 +104,7 @@ public enum ClaudeSetupRequirements {
         ClaudeHookDefinition(event: "SubagentStop"),
         ClaudeHookDefinition(event: "Notification")
     ]
+    static let hookEvents = Set(hookDefinitions.map(\.event))
 }
 
 public enum ClaudeSetupStatus: Equatable, Sendable {
@@ -135,7 +136,7 @@ extension ClaudeConnectionStatus {
     }
 
     /// Whether Configure Claude would change anything. A root awaiting restart is already installed and
-    /// needs only a new session, so it offers Configure only when the plan has settings to write or the
+    /// needs only a session's event, so it offers Configure only when the plan has settings to write or the
     /// usage choice differs from what is installed.
     public func offersConfigure(requiresConfigure: Bool, usageMatches: Bool) -> Bool {
         if requiresConfigure || !usageMatches { return true }
@@ -980,11 +981,11 @@ public struct ClaudeSetupInstaller {
             return .unavailable("Herdly's Claude events directory is not readable.")
         }
         let now = Date().timeIntervalSince1970
-        // Oldest first: startup records outlive the hourly tool-record retention, so the first valid
-        // one is usually near the front and the scan stops there.
+        // Oldest first: session and turn records outlive the hourly tool-record retention, so the first
+        // valid one is usually near the front and the scan stops there.
         return files.map { (url: $0, created: HookEventListing.created($0)) }
             .sorted { $0.created < $1.created }.map(\.url)
-            .contains(where: { validEvent($0, installationID: state.installationID, installedAt: state.installedAt, now: now) })
+            .contains(where: { validEvent($0, state: state, now: now) })
             ? .connected
             : .configuredAwaitingRestart("Configured; start a new Claude session in this root to verify delivery. Sessions already running may still report activity; restart them so Herdly can match their terminal tabs.")
     }
@@ -1026,7 +1027,7 @@ public struct ClaudeSetupInstaller {
               UUID(uuidString: state.installationID) != nil,
               let files = try? boundedContents(of: roots.eventsDirectory) else { return [] }
         return Set(files.compactMap { url in
-            guard validEvent(url, installationID: state.installationID, installedAt: state.installedAt, now: now),
+            guard validEvent(url, state: state, now: now),
                   let data = boundedData(at: url, maximum: 64 * 1024),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
             return object["session_id"] as? String
@@ -1107,7 +1108,8 @@ public struct ClaudeSetupInstaller {
         let originalState = try readableData(at: roots.stateURL)
         let eventFiles = try boundedContents(of: roots.eventsDirectory)
         let now = Date().timeIntervalSince1970
-        let ownedEvents = eventFiles.filter { validEvent($0, installationID: state.installationID, installedAt: state.installedAt, now: now) }
+        // Undo removes startup records only; retention expires the rest.
+        let ownedEvents = eventFiles.filter { validEvent($0, state: state, startupOnly: true, now: now) }
         let usageRecord = roots.usageDirectory.appendingPathComponent(ClaudeUsageReader.latestRecordName)
         let backup = try validatedBackupURL(for: state, roots: roots)
         if fileManager.fileExists(atPath: roots.helperURL.path), !isRegularFile(at: roots.helperURL) {
@@ -1266,17 +1268,25 @@ public struct ClaudeSetupInstaller {
         return try JSONDecoder().decode(ClaudeInstallState.self, from: data)
     }
 
-    private func validEvent(_ url: URL, installationID: String, installedAt: TimeInterval, now: TimeInterval) -> Bool {
+    /// Whether one record proves that a Claude session loaded this installation's hooks after setup: any
+    /// event setup installs, since sessions already running reload settings.json (#519). Anything
+    /// malformed, oversized, from another installation or from before setup proves nothing.
+    ///
+    /// A startup may precede `installedAt` by a second, because setup writes settings.json first. Other
+    /// events may not: running setup again keeps the installation ID, so a busy session's event from
+    /// just before it would count.
+    private func validEvent(_ url: URL, state: ClaudeInstallState, startupOnly: Bool = false, now: TimeInterval) -> Bool {
         guard let data = boundedData(at: url, maximum: 64 * 1024),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              object["hook_event_name"] as? String == "SessionStart",
-              object["session_start_source"] as? String == "startup",
+              let event = object["hook_event_name"] as? String, ClaudeSetupRequirements.hookEvents.contains(event),
               object["source"] as? String == ClaudeSetupRequirements.helperSource,
-              object["installation_id"] as? String == installationID,
+              object["installation_id"] as? String == state.installationID,
               let session = object["session_id"] as? String, !session.isEmpty,
               let received = object["received_at"] as? String, !received.isEmpty,
               let captured = object["captured_at"] as? NSNumber else { return false }
-        return captured.doubleValue.isFinite && captured.doubleValue >= installedAt - 1 &&
+        let startup = event == "SessionStart" && object["session_start_source"] as? String == "startup"
+        guard startup || !startupOnly else { return false }
+        return captured.doubleValue.isFinite && captured.doubleValue >= state.installedAt - (startup ? 1 : 0) &&
             captured.doubleValue <= now + ClaudeSetupRequirements.metadataClockSkew
     }
 

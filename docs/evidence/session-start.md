@@ -111,7 +111,19 @@ Claude Code 2.1.333 ran interactively on a pty in an isolated `CLAUDE_CONFIG_DIR
 
 ### What `ClaudeSetup.validEvent` would see
 
-The installation id is an argument in each hook command, not an environment value, so it arrives with the hook. Every record from the running sessions had the right `source` and `installation_id`, a session id, and a `captured_at` after installation. They fail only the two checks that #519 proposes to relax: `hook_event_name == "SessionStart"` and `session_start_source == "startup"`. Herdly's status stayed `configuredAwaitingRestart` throughout.
+The installation id is an argument in each hook command, not an environment value, so it arrives with the hook. Every record from the running sessions had the right `source` and `installation_id`, a session id, and a `captured_at` after installation. They failed only the two checks that #519 then relaxed: `hook_event_name == "SessionStart"` and `session_start_source == "startup"`. Before #519, Herdly's status stayed `configuredAwaitingRestart` throughout.
+
+### With #519's rule (2026-12-10)
+
+`reload_lab.py connect`, Claude Code 2.1.333, same isolation and stand-in API, with #519's `ClaudeSetupInstaller` and `HerdlyHook`. One Claude process ran from before setup to the end.
+
+| Moment | `settings.json` existed | `settings.json` did not exist |
+| --- | --- | --- |
+| Right after setup | `configuredAwaitingRestart` | `configuredAwaitingRestart` |
+| Idle for 3 s | `configuredAwaitingRestart`, no events | `configuredAwaitingRestart`, no events |
+| After its next prompt (`UserPromptSubmit`, `Stop`) | `connected` | `connected` |
+
+This proves the status check that the Settings row reads, not the row itself: Herdly was not launched, and its five-second re-check did not run. Claude Desktop's Code tab was not part of it.
 
 ### Claude Desktop's Code tab
 
@@ -127,7 +139,7 @@ Not tested: the app uses the real `~/.claude`, which already has Herdly's hooks,
 ```sh
 swift build --product HerdlyHook
 cd scripts/session-start-lab
-python3 reload_lab.py herdly       # also: full, extras, stream
+python3 reload_lab.py herdly       # also: full, connect, extras, stream
 python3 start_lab.py claude trusted    # or codex; or untrusted
 python3 terminal_lab.py terminal claude    # or script, core, herdr; or codex
 ```
