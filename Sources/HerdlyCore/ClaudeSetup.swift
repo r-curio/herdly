@@ -1106,7 +1106,10 @@ public struct ClaudeSetupInstaller {
             }
         }
         let originalState = try readableData(at: roots.stateURL)
-        let eventFiles = try boundedContents(of: roots.eventsDirectory)
+        // Removing startup records is housekeeping, so however many records there are, they never block the
+        // undo: past the bound every hook reader shares, they are left to retention.
+        let listed = try boundedContents(of: roots.eventsDirectory, limit: .max)
+        let eventFiles = listed.count <= HookEventListing.maximumEntries ? listed : []
         let now = Date().timeIntervalSince1970
         // Undo removes startup records only; retention expires the rest.
         let ownedEvents = eventFiles.filter { validEvent($0, state: state, startupOnly: true, now: now) }

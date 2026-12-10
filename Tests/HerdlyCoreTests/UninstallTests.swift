@@ -202,3 +202,18 @@ private final class Mac {
     #expect(UninstallDialog(result)?.text == "Herdly removed everything else.\n\nRemove Herdly in Login Items.\nMove Herdly to the Trash.")
     #expect(UninstallDialog(.finished(leftovers: [])) == nil)
 }
+
+/// Busy Claude sessions keep thousands of records; a real folder with 6,423 stopped the first live uninstall.
+@MainActor
+@Test func aBusyEventsFolderDoesNotBlockDisconnecting() async throws {
+    let mac = try Mac()
+    defer { mac.remove() }
+    let claude = try mac.connectClaude(".claude")
+    try FileManager.default.createDirectory(at: claude.eventsDirectory, withIntermediateDirectories: true)
+    for index in 0..<4_200 {
+        try Data("{}".utf8).write(to: claude.eventsDirectory.appendingPathComponent("\(index).json"))
+    }
+    #expect(await mac.uninstall() == .finished(leftovers: []))
+    #expect(try Data(contentsOf: claude.settingsURL) == Mac.claudeSettings)
+    #expect(!mac.exists(mac.support))
+}
