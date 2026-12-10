@@ -8,7 +8,8 @@ public struct ClaudeObservationScan: Equatable, Sendable {
     /// What each turn's result card shows, keyed by the exact turn. Transient: never persisted.
     public let results: [AgentTurnIdentity: ClaudeTurnResult]
     /// When the newest SessionStart record was captured, nil when there is none. It clears this
-    /// agent's Restart required after an update (AgentUpdates).
+    /// agent's Restart required after an update (AgentUpdates), so a `/clear` or a compaction, which
+    /// the same, older process reports as a SessionStart, is left out.
     public let latestSessionStartAt: Double?
 
     public init(sourceScope: String, observations: [AgentObservation] = [], available: Bool = true,
@@ -182,6 +183,8 @@ public enum ClaudeObservationReader {
         let event: String
         let session: String
         let capturedAt: Double
+        /// A SessionStart from a `/clear` or a compaction: the process was already running.
+        let startedInRunningProcess: Bool
         /// `prompt_id` when it is a bounded identifier, else nil.
         let promptID: String?
         /// A UserPromptSubmit's `promptFallback`, and whether the helper stored only the prompt's start.
@@ -551,7 +554,9 @@ public enum ClaudeObservationReader {
             if subagentsEndingEvents.contains(record.event) { subagents.removeValue(forKey: record.session) }
             switch record.event {
             case "SessionStart":
-                latestSessionStartAt = max(latestSessionStartAt ?? record.capturedAt, record.capturedAt)
+                if !record.startedInRunningProcess {
+                    latestSessionStartAt = max(latestSessionStartAt ?? record.capturedAt, record.capturedAt)
+                }
                 endedSessions.remove(record.session)
                 sessionEndAt.removeValue(forKey: record.session)
             case "SubagentStart":
@@ -924,7 +929,9 @@ public enum ClaudeObservationReader {
         let toolName = bounded(object["tool_name"] as? String)
         let toolInput = object["tool_input"] as? [String: Any] ?? [:]
         let isCall = event == "PreToolUse"
+        let startSource = object["session_start_source"] as? String
         return Record(fileName: url.lastPathComponent, event: event, session: session, capturedAt: captured,
+                      startedInRunningProcess: startSource == "clear" || startSource == "compact",
                       promptID: valid(object["prompt_id"] as? String),
                       prompt: event == "UserPromptSubmit" ? promptFallback((object["prompt"] as? String).map(native)) : nil,
                       promptShortened: object[promptShortenedKey] as? Bool ?? false,
