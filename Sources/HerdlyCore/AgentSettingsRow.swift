@@ -169,8 +169,9 @@ public struct AgentSettingsRow: Equatable, Sendable {
                 ? AgentProblem(kind: .newHooks, label: "New hooks", value: "New hooks are available, such as file approvals")
                 : AgentProblem(kind: .pendingSetup, label: "Setup", value: "Herdly's setup for this folder has changes to apply")
             extra.append(.problem(pending, configures: true))
-        } else if installed, working, let reason = usageUnavailable(setup) {
-            extra.append(.note(reason))
+        } else if installed, working, case .failed(let message) = setup.usageUpgrade {
+            // The rings don't use the status line, so only a failed write to the user's settings is said.
+            extra.append(.note("Couldn't add Herdly's usage status line: \(message)"))
         }
         return assemble(.claude, installed: installed, restartAfterUpdate: restartAfterUpdate,
                         status: RowStatus(awaitingRestart: status.isAwaitingRestart, connected: status == .connected,
@@ -178,25 +179,6 @@ public struct AgentSettingsRow: Equatable, Sendable {
                         notInstalledNote: capabilities.installed ? nil : "Claude Code isn't installed",
                         problems: summary.problems, statusConfigures: offersConfigure, extra: extra,
                         setupCanRun: setup.planReady && capabilities.supported && status == .notConfigured)
-    }
-
-    static let usagePending = "Usage limits are unavailable until Herdly can add its status line"
-
-    /// Why an installed folder has no usage, in one quiet line, or nil when usage reads. A bridge the
-    /// preview could add but detection hasn't (the settings changed meanwhile, or a check failed)
-    /// waits for the next check; otherwise the installed usage's own reason, such as a status line
-    /// that failed the compatibility probe and was left as it is.
-    private static func usageUnavailable(_ setup: ClaudeFolderSetup) -> String? {
-        switch setup.usageUpgrade {
-        case .failed(let message): return "Couldn't add Herdly's usage status line: \(message)"
-        case .rollbackIncomplete: return nil
-        case .applied, .skipped: break
-        }
-        if !setup.usageInstalled, setup.plannedUsage == .ready { return usagePending }
-        switch setup.usageStatus {
-        case .unavailable(let message), .conflict(let message): return message
-        case .off, .ready: return nil
-        }
     }
 
     private static func checking(installed: Bool) -> AgentSettingsRow {

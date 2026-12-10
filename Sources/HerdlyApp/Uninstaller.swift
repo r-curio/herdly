@@ -17,6 +17,8 @@ struct Uninstaller {
     var folders: UninstallFolders
     /// Nil when launch at login is off afterwards, else what to do about it.
     var turnOffLaunchAtLogin: () -> String?
+    /// Signs out of the accounts added under Usage. False when something of a login is left.
+    var signOutUsageAccounts: @Sendable () async -> Bool = { true }
     /// False when an item exists and couldn't be deleted.
     var removeKeychainItem: @Sendable () -> Bool
     var resetPermissions: @Sendable () -> Void
@@ -55,6 +57,10 @@ struct Uninstaller {
         beginRemoval()
         var leftovers: [String] = []
         if let line = turnOffLaunchAtLogin() { leftovers.append(line) }
+        // Before the support folder goes: each sign-in is kept in a folder there.
+        if await !signOutUsageAccounts() {
+            leftovers.append("Delete any “Claude Code-credentials-…” items you don’t use in Keychain Access.")
+        }
         let removeKeychainItem = removeKeychainItem, resetPermissions = resetPermissions
         leftovers += await Task.detached {
             Self.removeSupport(folders.support)
@@ -185,6 +191,7 @@ extension Companion {
     private func uninstaller() -> Uninstaller {
         let roots = setupRoots
         let app = Bundle.main.bundleURL
+        let desktop = setupCapabilities.desktopPath
         let identifier = Bundle.main.bundleIdentifier
         return Uninstaller(
             folders: UninstallFolders(home: FileManager.default.homeDirectoryForCurrentUser, support: roots.helperDirectory,
@@ -195,6 +202,7 @@ extension Companion {
                 if self.launchAtLogin.isOn { self.launchAtLoginChanged(false) }
                 return self.launchAtLogin.isOn ? "Remove Herdly in System Settings › General › Login Items & Extensions." : nil
             },
+            signOutUsageAccounts: { await Companion.signOutUsageAccounts(support: roots.helperDirectory, desktopPath: desktop) },
             removeKeychainItem: { SystemPhoneAlertKeychainItem().delete() },
             resetPermissions: {
                 // Best effort: a permission left behind lets nothing run, and macOS lists it under Automation.

@@ -163,7 +163,7 @@ public struct ClaudeDesktopSessionIndex: Equatable, Sendable {
     }
 
     /// Real subdirectories of `url` (no symlinks), nil when it is not one or cannot be listed.
-    private static func directories(in url: URL) -> [URL]? {
+    static func directories(in url: URL) -> [URL]? {
         guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
               values.isDirectory == true, values.isSymbolicLink != true,
               let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { return nil }

@@ -209,21 +209,13 @@ private func claudeRow(_ status: ClaudeConnectionStatus?, capabilities: ClaudeCa
     #expect(codex.lines == [.problem(AgentProblem(kind: .status, label: "Status", value: codexText), configures: true)])
 }
 
-@Test func usageNeverAsksForConfigureAndWaitsQuietlyWhenNotYetAdded() {
-    // Detection adds the bridge on its own (#481, owner decision): a folder whose bridge isn't in place
-    // yet gets one quiet line, never a Configure button, and stays Ready.
-    let row = claudeRow(.connected, requiresConfigure: false, plannedUsage: .ready, usageInstalled: false,
-                        usageStatus: .unavailable("Claude usage unavailable: the status-line compatibility probe did not pass; Claude connection remains active."))
-    #expect(row.badge == .ready)
-    #expect(row.lines == [.note("Usage limits are unavailable until Herdly can add its status line")])
-}
-
-@Test func anIncompatibleStatusLineReadsUsageUnavailableWithoutAskingToConfigure() {
+@Test func aMissingUsageStatusLineSaysNothingBecauseTheRingsDoNotUseIt() {
     let message = ClaudeUsageSetupStatus.compatibilityFailureMessage
-    let row = claudeRow(.connected, plannedUsage: .unavailable(message), usageInstalled: false,
-                        usageStatus: .unavailable(message))
-    #expect(row.badge == .ready)
-    #expect(row.lines == [.note(message)])
+    for planned in [ClaudeUsageSetupStatus.ready, .unavailable(message)] {
+        let row = claudeRow(.connected, plannedUsage: planned, usageInstalled: false, usageStatus: .unavailable(message))
+        #expect(row.badge == .ready)
+        #expect(row.lines.isEmpty)
+    }
 }
 
 @Test func newHooksAndOtherPendingSetupOfferConfigureOnAWorkingFolder() {

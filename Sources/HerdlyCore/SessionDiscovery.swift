@@ -270,7 +270,7 @@ public enum SessionDiscovery {
     public static let maximumAge: Double = 3600
     /// The first line carries the session identity; the tail carries its latest turn events.
     public static let headBytes = 64 * 1024
-    public static let tailBytes = CodexUsageReader.tailBytes
+    public static let tailBytes = CodexRollouts.tailBytes
     /// Newest rollouts inspected per scan; each scan rereads them.
     public static let maximumFiles = 24
 
@@ -278,7 +278,7 @@ public enum SessionDiscovery {
     /// `now`, newest first. Symlinks and irregular files are never read.
     public static func candidates(root: URL, now: Double) -> [DiscoveredTurn] {
         var found: [DiscoveredTurn] = []
-        for entry in CodexUsageReader.newestRollouts(root: root, limit: maximumFiles) {
+        for entry in CodexRollouts.newestRollouts(root: root, limit: maximumFiles) {
             guard now - entry.modified.timeIntervalSince1970 <= maximumAge, let open = openTurn(at: entry.url) else { continue }
             found.append(open)
         }
@@ -343,7 +343,7 @@ public enum SessionDiscovery {
     /// `read(_:)`, where `header` decodes the head bytes first: nil from it skips the file without
     /// reading its tail (`CodexSubagentReader` reads tails of subagent rollouts only).
     static func read<Header>(_ url: URL, header: (Data) -> Header?) -> (header: Header, tail: Data)? {
-        guard let (file, size) = CodexUsageReader.regularFile(url) else { return nil }
+        guard let (file, size) = CodexRollouts.regularFile(url) else { return nil }
         defer { try? file.close() }
         guard let head = try? file.read(upToCount: min(size, headBytes)), let decoded = header(head) else { return nil }
         if size <= headBytes { return (decoded, head.dropFirst(head.firstIndex(of: UInt8(ascii: "\n")).map { $0 + 1 } ?? head.count)) }

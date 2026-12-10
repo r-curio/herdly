@@ -257,7 +257,7 @@ public enum GitBranchReader {
     }
 
     private static func readFile(_ url: URL) -> String? {
-        guard let (file, size) = CodexUsageReader.regularFile(url) else { return nil }
+        guard let (file, size) = CodexRollouts.regularFile(url) else { return nil }
         defer { try? file.close() }
         guard size <= maximumBytes, let data = try? file.read(upToCount: maximumBytes) else { return nil }
         return String(data: data, encoding: .utf8)

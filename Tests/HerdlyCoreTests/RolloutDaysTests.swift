@@ -16,11 +16,11 @@ private func freshListing(root: URL, limit: Int) -> [(url: URL, modified: Date)]
         for month in subdirectories(year).prefix(3) {
             for day in subdirectories(month) {
                 days.append(day)
-                if days.count == CodexUsageReader.maximumDays { break }
+                if days.count == CodexRollouts.maximumDays { break }
             }
-            if days.count == CodexUsageReader.maximumDays { break }
+            if days.count == CodexRollouts.maximumDays { break }
         }
-        if days.count == CodexUsageReader.maximumDays { break }
+        if days.count == CodexRollouts.maximumDays { break }
     }
     var files: [(URL, Date)] = []
     for day in days {
@@ -72,7 +72,7 @@ private struct Tree {
 
     /// The kept listing and a fresh one agree at every limit the readers use.
     func expectSame(_ comment: Comment, sourceLocation: SourceLocation = #_sourceLocation) {
-        for limit in [1, CodexUsageReader.maximumFiles, SessionDiscovery.maximumFiles, ReminderReader.maximumChildProbes] {
+        for limit in [1, CodexRollouts.maximumFiles, SessionDiscovery.maximumFiles, ReminderReader.maximumChildProbes] {
             let kept = RolloutDays.newest(root: root, limit: limit, now: settled), fresh = freshListing(root: root, limit: limit)
             #expect(kept.map(\.url.path) == fresh.map(\.url.path), comment, sourceLocation: sourceLocation)
             #expect(kept.map(\.url) == fresh.map(\.url), comment, sourceLocation: sourceLocation)
