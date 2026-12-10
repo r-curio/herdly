@@ -136,6 +136,8 @@ public struct NotchPresentationController: Equatable, Sendable {
     /// keyboard focus, as a draft holds a card, and folds once focus goes. A clicked queue never
     /// holds on focus alone (#376).
     private var keyboardOpen = false
+    /// Uptime until which a queue Herdly opened itself stays open (`showQueue`).
+    private var shownUntil: Double?
     /// The exact approval or question the user clicked open. It has no timed close and never
     /// touches its request's deadline; it ends on Escape, ‹ Queue, an action, the end of
     /// interaction, or its item leaving the queue.
@@ -169,7 +171,15 @@ public struct NotchPresentationController: Equatable, Sendable {
     }
     /// The header's explicit open: the whole queue, leaving any clicked card. It also ends the
     /// spotlight, whose time would otherwise start over and show it again once the user leaves.
-    public mutating func openQueue() { manualOpen = true; clicked = nil; walk = nil; spotlight.clear(); agentSpotlight.clear() }
+    public mutating func openQueue() { shownUntil = nil; manualOpen = true; clicked = nil; walk = nil; spotlight.clear(); agentSpotlight.clear() }
+    /// Onboarding's open (#518): the whole queue for `duration` seconds without the pointer or the keyboard.
+    /// The user's first interaction ends that time, and the queue then folds as any other. It is not
+    /// interaction, so no countdown pauses for it (ADR 0020).
+    public mutating func showQueue(now: Double, for duration: Double) {
+        guard clicked == nil, walk == nil else { return }
+        openQueue()
+        shownUntil = now + duration
+    }
     /// The hotkey's open (#427): the whole queue, held while `update`'s `keyboardFocus` stays true.
     public mutating func openQueueForKeyboard() { openQueue(); keyboardOpen = true }
     /// Opens one approval or question as its own card in place of the queue. Other rows (results,
@@ -238,7 +248,7 @@ public struct NotchPresentationController: Equatable, Sendable {
         return .collapse
     }
     public mutating func collapse() {
-        manualOpen = false; keyboardOpen = false; clicked = nil; walk = nil; spotlight.clear(); agentSpotlight.clear()
+        manualOpen = false; keyboardOpen = false; shownUntil = nil; clicked = nil; walk = nil; spotlight.clear(); agentSpotlight.clear()
     }
     /// `draftInProgress` (unsent text in a field on screen) keeps the current card open like
     /// interaction does, so a hover or focus gap cannot swap it for the queue mid-answer. It does
@@ -287,7 +297,8 @@ public struct NotchPresentationController: Equatable, Sendable {
                 manualOpen = false
             }
         }
-        if !interacting && !keyboardHeld { manualOpen = false }
+        if interacting || keyboardHeld || shownUntil.map({ now >= $0 }) == true { shownUntil = nil }
+        if !interacting && !keyboardHeld && shownUntil == nil { manualOpen = false }
         // A card whose item has left the queue (a question just answered on it, an approval decided)
         // has nothing to show: it ends at once rather than holding an empty panel open on its timer.
         if let queued, let id = agentSpotlight.item, !queued.contains(id) { agentSpotlight.clear() }

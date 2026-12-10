@@ -288,6 +288,8 @@ public enum HerdrAppCLI {
     public static let timeout: Double = 3
     /// Seconds a reply's `terminal.send` may take: the core waits for about three seconds of quiet first.
     public static let sendTimeout: Double = 10
+    /// Seconds a new session's space may take.
+    public static let startTimeout: Double = 10
     public static let outputLimit = HerdrAppWindow.maximumReplySize
 
     public static func appBinaryCandidates(home: String) -> [String] {
@@ -316,6 +318,12 @@ public enum HerdrAppCLI {
     /// ADR 0016's select step: show the terminal's space and tab and focus its pane.
     public static func focus(_ terminal: HerdrAppTerminal) -> [String] {
         ["do", "agent.focus", json(["terminal": terminal.address])]
+    }
+
+    /// Onboarding's start (#518): a new space on this Mac whose one terminal starts in `folder` and runs
+    /// `arguments`. The space and tab on screen stay.
+    public static func newSpace(folder: String, arguments: [String]) -> [String] {
+        ["do", "space.new", json(["folder": folder, "argv": arguments, "machine": "", "focus": false])]
     }
 
     /// The core's `version` from `server.status`; nil for anything else.

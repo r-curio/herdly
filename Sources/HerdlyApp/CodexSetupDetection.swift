@@ -157,6 +157,15 @@ enum CodexSetupDetection {
         return paths.map(URL.init(fileURLWithPath:)).first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
+    /// The CLI `capabilities` uses, or the one inside the desktop app it selected, which newer versions keep
+    /// in a folder of its own. Only looks for files.
+    static func cliExecutable(desktopPath: String?) -> URL? {
+        let app = URL(fileURLWithPath: desktopPath ?? "/Applications/ChatGPT.app")
+        if let found = executable(named: "codex", beside: app) { return found }
+        let bundled = app.appendingPathComponent("Contents/Resources/codex-cli/bin/codex")
+        return FileManager.default.isExecutableFile(atPath: bundled.path) ? bundled : nil
+    }
+
     private static func version(of url: URL) -> String? {
         guard let result = runBounded(url, arguments: ["--version"]), result.status == 0,
               let text = String(data: result.output, encoding: .utf8) else { return nil }

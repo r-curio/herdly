@@ -515,6 +515,7 @@ func selfTest() -> Int32 {
     return 0
 }
 
+if arguments.count == 3, arguments[1] == SessionStartFiles.launcherArgument { startSession(in: arguments[2]) }
 if arguments.contains("--self-test") { exit(selfTest()) }
 if arguments.dropFirst().first == claudeTitleGeneratorMarker { runClaudeTitleGenerator(arguments) }
 if let bridgeIndex = arguments.firstIndex(of: ClaudeStatusLineBridge.marker),

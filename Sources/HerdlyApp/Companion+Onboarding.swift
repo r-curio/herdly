@@ -74,7 +74,8 @@ extension Companion {
             setLaunchAtLogin: { [weak self] in self?.launchAtLoginChanged($0) },
             openLoginItems: { [weak self] in self?.openLoginItemsSettings() },
             openAutomationSettings: GhosttyAutomationPermission.openSettings,
-            openSettings: { [weak self] in self?.showControls() }))
+            openSettings: { [weak self] in self?.showControls() },
+            start: sessionStartActions()))
         // These publish before they change, so each reading waits for the next turn of the main queue.
         let codex = Publishers.MergeMany($setupChecked.map { _ in () }.eraseToAnyPublisher(),
                                          $setupStatus.map { _ in () }.eraseToAnyPublisher(),

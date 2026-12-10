@@ -28,6 +28,7 @@ struct OnboardingActions {
     var openLoginItems: @MainActor () -> Void = {}
     var openAutomationSettings: @MainActor () -> Void = {}
     var openSettings: @MainActor () -> Void = {}
+    var start = SessionStartActions()
 }
 
 /// What the last step shows.
@@ -39,13 +40,18 @@ struct OnboardingReady {
 
 @MainActor
 final class OnboardingModel: ObservableObject {
-    @Published private(set) var flow: OnboardingFlow
+    /// Changed here and by the start step (`OnboardingStart.swift`).
+    @Published var flow: OnboardingFlow {
+        didSet { if flow.step != oldValue.step { stepChanged() } }
+    }
     @Published var ready = OnboardingReady()
     @Published var preview: SetupPreview?
     let actions: OnboardingActions
     /// Set by the window.
     var close: () -> Void = {}
-    private var closed = false
+    private(set) var closed = false
+    /// The start step's launches and its watch for their events.
+    var startTask: Task<Void, Never>?
     private var observations: [AnyCancellable] = []
 
     init(found: Set<TerminalHost>, actions: OnboardingActions) {
@@ -86,6 +92,7 @@ final class OnboardingModel: ObservableObject {
         guard flow.primaryEnabled else { return nil }
         switch flow.step {
         case .terminals where flow.needsConnect: return connect()
+        case .start where !flow.start.leavesOnPrimary: return startSessions()
         case .ready: close()
         default: flow.goForward()
         }
@@ -98,6 +105,7 @@ final class OnboardingModel: ObservableObject {
         case .welcome: close()
         case .agents, .terminals: flow.goBack()
         case .changes: preview = actions.fullText(flow.agentsToConnect)
+        case .start: flow.leaveStart()
         case .ready:
             close()
             actions.openSettings()
@@ -130,6 +138,7 @@ final class OnboardingModel: ObservableObject {
         guard !closed else { return }
         closed = true
         observations = []
+        stopWatchingStarts()
         actions.answer()
     }
 }
@@ -185,7 +194,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-private enum OnboardingStyle {
+enum OnboardingStyle {
     static let width: CGFloat = 540
     static let titleBar: CGFloat = 44
     static let footer: CGFloat = 60
@@ -205,6 +214,7 @@ struct OnboardingView: View {
         case .agents: "Agents"
         case .changes: "What changes"
         case .terminals: "Terminals"
+        case .start: "Start your first sessions"
         case .ready: "Herdly is ready"
         }
     }
@@ -243,6 +253,7 @@ struct OnboardingView: View {
             case .agents: OnboardingAgents(model: model)
             case .changes: OnboardingChanges(changes: model.flow.changes)
             case .terminals: OnboardingTerminalLists(model: model)
+            case .start: OnboardingStartStep(model: model)
             case .ready: OnboardingReadyRows(model: model)
             }
         }
@@ -254,10 +265,12 @@ struct OnboardingView: View {
 
     private var footer: some View {
         HStack {
-            Button(model.flow.secondaryTitle) { model.secondary() }
-                .buttonStyle(OnboardingButtonStyle(prominent: false))
-                .disabled(!model.flow.secondaryEnabled)
-                .keyboardShortcut(secondaryShortcut)
+            if model.flow.step != .start || model.flow.start.showsSkip {
+                Button(model.flow.secondaryTitle) { model.secondary() }
+                    .buttonStyle(OnboardingButtonStyle(prominent: false))
+                    .disabled(!model.flow.secondaryEnabled)
+                    .keyboardShortcut(secondaryShortcut)
+            }
             Spacer()
             Button(model.flow.primaryTitle) { model.primary() }
                 .buttonStyle(OnboardingButtonStyle(prominent: true))
@@ -284,7 +297,7 @@ struct OnboardingView: View {
         switch model.flow.step {
         case .welcome: .cancelAction
         case .agents, .terminals: KeyboardShortcut("[", modifiers: .command)
-        case .changes, .ready: nil
+        case .changes, .start, .ready: nil
         }
     }
 }
@@ -304,7 +317,7 @@ private struct CappedHeight: Layout {
 }
 
 /// The small button that ends a row's orange line.
-private struct OnboardingFixButtonStyle: ButtonStyle {
+struct OnboardingFixButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12))
@@ -335,7 +348,7 @@ private struct OnboardingButtonStyle: ButtonStyle {
 
 // MARK: - Rows
 
-private struct OnboardingCard<Content: View>: View {
+struct OnboardingCard<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -344,7 +357,7 @@ private struct OnboardingCard<Content: View>: View {
     }
 }
 
-private struct OnboardingDivider: View {
+struct OnboardingDivider: View {
     var leading = OnboardingStyle.rowInset
     var trailing = OnboardingStyle.rowInset
 
@@ -354,7 +367,7 @@ private struct OnboardingDivider: View {
 }
 
 /// A row's name, dim status and switch. VoiceOver reads them as one switch: the name, then the status.
-private struct OnboardingSwitchRow<Icon: View>: View {
+struct OnboardingSwitchRow<Icon: View>: View {
     let name: String
     let status: String?
     var dimmed = false
@@ -386,7 +399,7 @@ private struct OnboardingSwitchRow<Icon: View>: View {
 }
 
 /// An orange line under a row, with its fix at the trailing edge.
-private struct OnboardingProblem<Fix: View>: View {
+struct OnboardingProblem<Fix: View>: View {
     let text: String
     @ViewBuilder var fix: Fix
 

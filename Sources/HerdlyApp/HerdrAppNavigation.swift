@@ -5,8 +5,9 @@ import HerdlyCore
 /// The Herdr app's two routes: herdr-core's own JSON-RPC socket for its terminals and replies, after the
 /// trust check and with a peer check on connect (`HerdrSocket.exchange`); and Herdr.app's command line, from
 /// `binary()`, for which pane shows which terminal and for Open's focus, run only while the
-/// window's socket exists. Herdly never runs `hc`, which starts a core when none runs, and never starts Herdr.
-/// Called only while the Herdr app's switch is on. Blocking: call off the main actor. Nothing here creates a
+/// window's socket exists. Herdly never runs `hc`, which starts a core when none runs, and starts Herdr only for
+/// a session the user starts in onboarding (`start`, SessionStarter.swift).
+/// Called only while the Herdr app's switch is on. Blocking: call off the main actor. Nothing in this file creates a
 /// terminal or writes anywhere but the one terminal passed in. Rules are HerdlyCore's (`HerdrApp.swift`).
 enum HerdrAppNavigation {
     /// Herdr.app's executable in its fixed locations, else in the app the user chose, checked now (ADR 0028);
@@ -116,10 +117,10 @@ enum HerdrAppNavigation {
         }
     }
 
-    /// Runs Herdr.app's command line once: bounded by `HerdrAppCLI.timeout`, stdout by `HerdrAppCLI.outputLimit`,
+    /// Runs Herdr.app's command line once: bounded by `timeout`, stdout by `HerdrAppCLI.outputLimit`,
     /// stderr by 4 KiB, only while the window's socket exists and passes the trust check. A run that passes its
     /// deadline is terminated.
-    static func run(_ arguments: [String]) -> HerdrAppCommandResult {
+    static func run(_ arguments: [String], timeout: Double = HerdrAppCLI.timeout) -> HerdrAppCommandResult {
         guard !arguments.isEmpty, let binary = binary() else { return .notRun(.appNotFound) }
         switch HerdrAppSocket.trust(at: HerdrAppCLI.appSocketPath(home: NSHomeDirectory())) {
         case .trusted: break
@@ -149,7 +150,7 @@ enum HerdrAppNavigation {
             box.stderr = try? errors.fileHandleForReading.read(upToCount: 4096)
             drained.signal()
         }
-        let deadline = DispatchTime.now() + HerdrAppCLI.timeout
+        let deadline = DispatchTime.now() + timeout
         guard exited.wait(timeout: deadline) == .success else {
             process.terminate()
             return .timedOut
