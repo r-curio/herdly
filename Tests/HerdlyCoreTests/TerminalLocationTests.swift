@@ -626,10 +626,10 @@ func aPickReplacedOrMovedBeforeConnectGoesBackToCantFind(moved: Bool) async thro
 
 @Test func theRealVersionCallIsBoundedAndGetsOnlyItsOwnEnvironment() throws {
     let environment = TerminalFileRule.versionEnvironment(home: "/Users/me")
-    let printed = try HerdrSubprocess.run(executable: "/usr/bin/env", arguments: [], timeout: 10, limit: 1024,
+    let printed = try HerdrSubprocess.run(executable: "/usr/bin/env", arguments: [], timeout: ChildProcessTiming.patience, limit: 1024,
                                           environment: environment).get()
     #expect(Set(printed.split(separator: "\n").map(String.init)) == Set(environment.map { "\($0.key)=\($0.value)" }))
-    #expect(HerdrSubprocess.run(executable: "/usr/bin/yes", arguments: [], timeout: 10, limit: 1024, environment: environment)
+    #expect(HerdrSubprocess.run(executable: "/usr/bin/yes", arguments: [], timeout: ChildProcessTiming.patience, limit: 1024, environment: environment)
             == .failure(.malformedReply))
     #expect(HerdrSubprocess.run(executable: "/bin/sleep", arguments: ["30"], timeout: 0.2, limit: 1024, environment: environment)
             == .failure(.timeout))

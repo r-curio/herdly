@@ -33,17 +33,17 @@ private func pipeEnds(of pid: pid_t) -> [Int32: (own: UInt64, peer: UInt64)] {
     @Test func runnerKeepsStdoutAndStderrSeparatelyWithTheExitStatus() throws {
         let fake = try script("echo \"ran $1\"; echo 'Error: disk full' >&2; exit 3")
         defer { try? FileManager.default.removeItem(at: fake.folder) }
-        let result = AgentUpdateRunner.run(fake.command, limit: 10)
+        let result = AgentUpdateRunner.run(fake.command, limit: ChildProcessTiming.patience)
         #expect(result == .finished(status: 3, output: Data("ran update\n".utf8), errors: Data("Error: disk full\n".utf8)))
         #expect(AgentUpdateFailure.reason(result, command: fake.command) == "disk full")
     }
 
     @Test func runnerStopsACommandPastItsLimit() throws {
-        let fake = try script("sleep 30")
+        let fake = try script("sleep \(ChildProcessTiming.outlasting)")
         defer { try? FileManager.default.removeItem(at: fake.folder) }
         let started = Date()
         #expect(AgentUpdateRunner.run(fake.command, limit: 0.3) == .timedOut)
-        #expect(Date().timeIntervalSince(started) < 5)
+        #expect(Date().timeIntervalSince(started) < ChildProcessTiming.patience)
     }
 
     @Test func runnerReportsAMissingExecutableAsNotStarted() {
@@ -54,7 +54,7 @@ private func pipeEnds(of pid: pid_t) -> [Int32: (own: UInt64, peer: UInt64)] {
     @Test func runnerGivesTheCommandEmptyStdinAndAPathWithItsOwnFolder() throws {
         let fake = try script("read answer || echo no-input; echo \"$PATH\"")
         defer { try? FileManager.default.removeItem(at: fake.folder) }
-        guard case let .finished(status, output, _) = AgentUpdateRunner.run(fake.command, limit: 10) else {
+        guard case let .finished(status, output, _) = AgentUpdateRunner.run(fake.command, limit: ChildProcessTiming.patience) else {
             Issue.record("expected the script to finish")
             return
         }
@@ -70,18 +70,18 @@ private func pipeEnds(of pid: pid_t) -> [Int32: (own: UInt64, peer: UInt64)] {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let pidFile = folder.appendingPathComponent("grandchild.pid")
-        // The grandchild inherits the pipes, as a real updater's helper would. Starting it and recording
-        // its pid are the script's first, builtin-only steps; the 3-second limit leaves them ample time
-        // under parallel test load, where 0.5 s sometimes expired before the shell ran at all.
-        let fake = try script("sleep 30 &\necho $! > '\(pidFile.path)'\nwait")
+        // The grandchild inherits the pipes, as a real updater's helper would. The limit passes once its
+        // pid is recorded.
+        let fake = try script("sleep \(ChildProcessTiming.outlasting) &\necho $! > '\(pidFile.path)'\nwait")
         defer { try? FileManager.default.removeItem(at: fake.folder) }
         let started = Date()
-        #expect(AgentUpdateRunner.run(fake.command, limit: 3) == .timedOut)
-        #expect(Date().timeIntervalSince(started) < 3 + AgentUpdateRunner.terminationGrace + 3)
+        #expect(AgentUpdateRunner.run(fake.command, limit: ChildProcessTiming.patience,
+                                      now: ChildProcessTiming.clock(passingLimitsOnce: pidFile)) == .timedOut)
+        #expect(Date().timeIntervalSince(started) < ChildProcessTiming.patience)
         let text = try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         let grandchild = try #require(pid_t(text))
         // Once killed it is reparented and reaped; until then a zombie still answers signal 0.
-        let deadline = Date().addingTimeInterval(3)
+        let deadline = Date().addingTimeInterval(ChildProcessTiming.patience)
         while kill(grandchild, 0) == 0, Date() < deadline { usleep(20_000) }
         #expect(kill(grandchild, 0) == -1 && errno == ESRCH)
     }
@@ -93,13 +93,14 @@ private func pipeEnds(of pid: pid_t) -> [Int32: (own: UInt64, peer: UInt64)] {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let pidFile = folder.appendingPathComponent("escaped.pid")
-        let escape = "/usr/bin/perl -e 'use POSIX; POSIX::setsid(); open(my $f, \">\", $ARGV[0]) or die; print $f $$; close $f; sleep 30' '\(pidFile.path)' &\nwait"
+        let escape = "/usr/bin/perl -e 'use POSIX; POSIX::setsid(); open(my $f, \">\", $ARGV[0]) or die; print $f $$; close $f; sleep \(ChildProcessTiming.outlasting)' '\(pidFile.path)' &\nwait"
         let fake = try script(escape)
         defer { try? FileManager.default.removeItem(at: fake.folder) }
         defer {
             if let text = try? String(contentsOf: pidFile, encoding: .utf8), let pid = pid_t(text) { kill(pid, SIGKILL) }
         }
-        #expect(AgentUpdateRunner.run(fake.command, limit: 3) == .timedOut)
+        #expect(AgentUpdateRunner.run(fake.command, limit: ChildProcessTiming.patience,
+                                      now: ChildProcessTiming.clock(passingLimitsOnce: pidFile)) == .timedOut)
         let escaped = try #require(pid_t(try String(contentsOf: pidFile, encoding: .utf8)))
         #expect(kill(escaped, 0) == 0)   // It really is still holding the pipes.
         #expect(AgentUpdateRunner.liveReaders == 0)
@@ -133,7 +134,7 @@ private func pipeEnds(of pid: pid_t) -> [Int32: (own: UInt64, peer: UInt64)] {
         nonisolated(unsafe) var result: AgentUpdateRunResult?
         let ended = DispatchSemaphore(value: 0)
         Thread.detachNewThread {
-            result = AgentUpdateRunner.run(fake.command, limit: 60)
+            result = AgentUpdateRunner.run(fake.command, limit: ChildProcessTiming.patience)
             ended.signal()
         }
         func finishUpdate() {
@@ -141,7 +142,7 @@ private func pipeEnds(of pid: pid_t) -> [Int32: (own: UInt64, peer: UInt64)] {
             ended.wait()
         }
         var started = pollfd(fd: fifos[0].descriptor, events: Int16(POLLIN), revents: 0)
-        guard poll(&started, 1, 60_000) == 1 else {
+        guard poll(&started, 1, Int32(ChildProcessTiming.patience * 1000)) == 1 else {
             finishUpdate()
             Issue.record("the update did not start")
             return

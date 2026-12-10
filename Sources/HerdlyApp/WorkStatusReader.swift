@@ -254,6 +254,8 @@ struct ProcessWorkStatusRunner: WorkStatusCommandRunning {
     static let maximumOutput = 1 << 20
     /// How long a terminated group gets before SIGKILL, and how long output may trail an exit.
     static let grace: Double = 1
+    /// The clock a command's wait and the grace before SIGKILL are measured on; tests step it.
+    var now: @Sendable () -> Date = { Date() }
 
     func run(_ command: WorkStatusCommand) -> WorkStatusCommandResult {
         guard FileManager.default.isExecutableFile(atPath: command.executable) else { return .notLaunched }
@@ -283,7 +285,7 @@ struct ProcessWorkStatusRunner: WorkStatusCommandRunning {
         // group id, so a signal sent to that group cannot reach an unrelated group that reused the id.
         // Every path below reaps it before returning.
         defer { _ = AgentUpdateRunner.waitForExit(pid, until: .distantFuture, reap: true) }
-        switch AgentUpdateRunner.waitForExit(pid, until: Date().addingTimeInterval(command.timeout), reap: false) {
+        switch AgentUpdateRunner.waitForExit(pid, until: now().addingTimeInterval(command.timeout), reap: false, now: now) {
         case .exited(let status):
             // A descendant may still hold stdout after the command exited: its output is incomplete, and
             // the group, its id held by the unreaped leader, is ended.
@@ -301,7 +303,7 @@ struct ProcessWorkStatusRunner: WorkStatusCommandRunning {
             return .exitUnknown
         case .running:
             killpg(pid, SIGTERM)
-            _ = AgentUpdateRunner.waitForExit(pid, until: Date().addingTimeInterval(Self.grace), reap: false)
+            _ = AgentUpdateRunner.waitForExit(pid, until: now().addingTimeInterval(Self.grace), reap: false, now: now)
             killpg(pid, SIGKILL)
             return .timedOut
         }

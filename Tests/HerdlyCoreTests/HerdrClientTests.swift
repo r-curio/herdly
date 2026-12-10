@@ -162,7 +162,8 @@ struct HerdrLab {
 
     /// Deadlines default far above ADR 0009's 1 s and 2 s so a loaded test machine cannot turn a
     /// test about something else into a timeout; deadline tests pass their own.
-    func client(requestTimeout: Double = 10, subprocessTimeout: Double = 20, lsofClients: [Int32] = [93954],
+    func client(requestTimeout: Double = ChildProcessTiming.patience,
+                subprocessTimeout: Double = ChildProcessTiming.patience, lsofClients: [Int32] = [93954],
                 ancestry: @escaping @Sendable (Int32) -> [HerdrProcessAncestor] = { pid in
                     [HerdrProcessAncestor(pid: pid, command: "herdr", tty: "ttys015"),
                      HerdrProcessAncestor(pid: 828, command: "ghostty", tty: nil)]
@@ -411,20 +412,20 @@ codex: current (v8) (/home/.codex/herdr-agent-state.sh)
 @Test func herdrSubprocessPastItsDeadlineIsTerminatedAsTimeout() throws {
     let lab = try HerdrLab()
     defer { lab.remove() }
-    try lab.installHerdr(integration: currentIntegrations, delaySeconds: 5)
+    try lab.installHerdr(integration: currentIntegrations, delaySeconds: ChildProcessTiming.outlasting)
     let server = try FakeHerdrServer(path: lab.socketPath, respond: healthyHerdr)
     defer { server.stop() }
     let started = DispatchTime.now().uptimeNanoseconds
     #expect(lab.client(subprocessTimeout: 0.3).scan() == .unavailable(.timeout))
-    #expect(Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000_000 < 3)
+    #expect(Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000_000 < ChildProcessTiming.patience)
 }
 
 @Test func herdrSubprocessFailureOrOversizedOutputIsMalformed() {
-    #expect(HerdrSubprocess.run(executable: "/bin/sh", arguments: ["-c", "exit 3"], timeout: 20, limit: 100) == .failure(.malformedReply))
-    #expect(HerdrSubprocess.run(executable: "/bin/sh", arguments: ["-c", "printf 0123456789"], timeout: 20, limit: 5)
+    #expect(HerdrSubprocess.run(executable: "/bin/sh", arguments: ["-c", "exit 3"], timeout: ChildProcessTiming.patience, limit: 100) == .failure(.malformedReply))
+    #expect(HerdrSubprocess.run(executable: "/bin/sh", arguments: ["-c", "printf 0123456789"], timeout: ChildProcessTiming.patience, limit: 5)
             == .failure(.malformedReply))
-    #expect(HerdrSubprocess.run(executable: "/bin/sh", arguments: ["-c", "printf ok"], timeout: 20, limit: 5) == .success("ok"))
-    #expect(HerdrSubprocess.run(executable: "/nonexistent/herdr", arguments: [], timeout: 20, limit: 5)
+    #expect(HerdrSubprocess.run(executable: "/bin/sh", arguments: ["-c", "printf ok"], timeout: ChildProcessTiming.patience, limit: 5) == .success("ok"))
+    #expect(HerdrSubprocess.run(executable: "/nonexistent/herdr", arguments: [], timeout: ChildProcessTiming.patience, limit: 5)
             == .failure(.herdrNotFound))
 }
 
@@ -433,13 +434,13 @@ codex: current (v8) (/home/.codex/herdr-agent-state.sh)
 // killed with the group at the deadline.
 @Test func herdrSubprocessEndsAnEndlessOrLingeringChildWithoutWaitingOnIt() {
     var started = DispatchTime.now().uptimeNanoseconds
-    #expect(HerdrSubprocess.run(executable: "/usr/bin/yes", arguments: [], timeout: 20, limit: 5) == .failure(.malformedReply))
-    #expect(Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000_000 < 10)
+    #expect(HerdrSubprocess.run(executable: "/usr/bin/yes", arguments: [], timeout: ChildProcessTiming.patience, limit: 5) == .failure(.malformedReply))
+    #expect(Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000_000 < ChildProcessTiming.patience)
 
     started = DispatchTime.now().uptimeNanoseconds
-    #expect(HerdrSubprocess.run(executable: "/bin/sh", arguments: ["-c", "sleep 30 & printf ok"], timeout: 0.5, limit: 5)
+    #expect(HerdrSubprocess.run(executable: "/bin/sh", arguments: ["-c", "sleep \(ChildProcessTiming.outlasting) & printf ok"], timeout: 0.5, limit: 5)
             == .failure(.timeout))
-    #expect(Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000_000 < 10)
+    #expect(Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000_000 < ChildProcessTiming.patience)
 }
 
 @Test func herdrClientCountAndAncestryComeFromTheVerdict() throws {
