@@ -147,6 +147,8 @@ public struct OnboardingFlow: Equatable, Sendable {
         /// "See what changes…", over the agents step.
         case changes
         case terminals
+        /// Start the first sessions (`SessionStartFlow`, #518).
+        case start
         case ready
     }
 
@@ -169,6 +171,8 @@ public struct OnboardingFlow: Equatable, Sendable {
     private var savedPicks: Set<TerminalHost> = []
     private var wrongPicks: Set<TerminalHost> = []
     private let home: String
+    /// The start step's own state.
+    public var start = SessionStartFlow()
     private var agentChoices: [AgentSource: Bool] = [:]
     private var failures: [AgentSource: String] = [:]
     /// Where the window's terminal switches stand.
@@ -311,6 +315,7 @@ public struct OnboardingFlow: Equatable, Sendable {
         case .welcome: "Get Started"
         case .agents: "Continue"
         case .terminals: needsConnect || connecting ? "Connect" : "Continue"
+        case .start: start.primaryTitle
         case .changes, .ready: "Done"
         }
     }
@@ -320,6 +325,7 @@ public struct OnboardingFlow: Equatable, Sendable {
         case .welcome: "Set Up Later"
         case .agents, .terminals: "Back"
         case .changes: "Show Full Text"
+        case .start: "Skip"
         case .ready: "Open Settings"
         }
     }
@@ -327,6 +333,7 @@ public struct OnboardingFlow: Equatable, Sendable {
     /// Continue waits for both detections, so Connect never skips an agent that was still being checked.
     public var primaryEnabled: Bool {
         guard !connecting, !choosing else { return false }
+        if step == .start { return start.primaryEnabled }
         return step != .agents || Self.agentOrder.allSatisfy { agents[$0]?.row.badge != nil }
     }
 
@@ -339,7 +346,8 @@ public struct OnboardingFlow: Equatable, Sendable {
         switch step {
         case .welcome, .changes: step = .agents
         case .agents: step = .terminals
-        case .terminals: if !needsConnect { step = Self.stepAfterConnect }
+        case .terminals: if !needsConnect { step = stepAfterConnect }
+        case .start: if start.leavesOnPrimary { step = .ready }
         case .ready: break
         }
     }
@@ -350,7 +358,7 @@ public struct OnboardingFlow: Equatable, Sendable {
         case .agents: step = .welcome
         case .changes: step = .agents
         case .terminals: step = .agents
-        case .welcome, .ready: break
+        case .welcome, .start, .ready: break
         }
     }
 
@@ -358,8 +366,16 @@ public struct OnboardingFlow: Equatable, Sendable {
         if step == .agents, !changes.isEmpty { step = .changes }
     }
 
-    /// Where a finished Connect leads.
-    static let stepAfterConnect = Step.ready
+    /// Where a finished Connect leads: with no agent connected there is nothing to start.
+    var stepAfterConnect: Step { connectedAgents.isEmpty ? .ready : .start }
+
+    /// The agents the start step lists.
+    public var connectedAgents: [AgentSource] { Self.agentOrder.filter(isConnected) }
+
+    /// Skip, or a start step with nothing left to do or to offer.
+    public mutating func leaveStart() {
+        if step == .start { step = .ready }
+    }
 
     // MARK: Connect
 
@@ -401,7 +417,7 @@ public struct OnboardingFlow: Equatable, Sendable {
         if triedAgents.contains(where: { failures[$0] != nil }) {
             step = .agents
         } else if !deniedThisTime, !lostPickThisTime, !needsConnect {
-            step = Self.stepAfterConnect
+            step = stepAfterConnect
         }
         return nil
     }

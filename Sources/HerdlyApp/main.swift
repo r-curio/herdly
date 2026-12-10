@@ -1096,6 +1096,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
         if let mode = previewMode { seedPreview(mode) }
         updateNotchDisplayChoices()
         onboardingHold = onboardingLaunch().showsOnboarding
+        if interactiveLaunch { SessionStartFiles.removeAll(in: setupRoots.helperDirectory) }
         refresh()
         refreshSetup()
         // The switch's default waits on whether `gh` is signed in (#417); with the switch off nothing runs.
@@ -3513,6 +3514,12 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     func expand() {
         notchPresentation.openQueue()
         attention.expand(now: ProcessInfo.processInfo.systemUptime)
+        refresh()
+    }
+
+    /// Onboarding's last step opens the queue for a while (#518). The panel doesn't take the keyboard.
+    func showNotch(for duration: Double) {
+        notchPresentation.showQueue(now: ProcessInfo.processInfo.systemUptime, for: duration)
         refresh()
     }
 

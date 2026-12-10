@@ -318,7 +318,7 @@ private final class Recorder {
     #expect(next(&retry, running: false) == .configure(.codex))
     retry.configured(.codex, failure: nil)
     #expect(next(&retry, running: false) == nil)
-    #expect(retry.step == .ready && retry.isConnected(.codex))
+    #expect(retry.step == .start && retry.connectedAgents == [.codex, .claude])
 
     // Switching it off instead goes on to Ready.
     model.binding(AgentSource.codex).wrappedValue = false
