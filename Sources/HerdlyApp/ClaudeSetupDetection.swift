@@ -598,7 +598,7 @@ final class ClaudeSetupModel: ObservableObject {
             }
             let result: Result<ClaudeConnectionStatus, any Error>
             do {
-                result = .success(try await ClaudeSetupWrites.shared.run {
+                result = .success(try await ClaudeSetupWrites.shared.configure {
                     try ClaudeSetupInstaller().install(plan, roots: roots, helper: helper, capabilities: capabilities)
                 })
             } catch {

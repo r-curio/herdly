@@ -128,6 +128,11 @@ struct SystemPhoneAlertKeychainItem: PhoneAlertKeychainItem {
         // SecItemAdd returns errSecDuplicateItem rather than replacing an existing item.
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
+
+    /// For Uninstall Herdly only (#527). True when no item is left.
+    func delete() -> Bool {
+        [errSecSuccess, errSecItemNotFound].contains(SecItemDelete(query as CFDictionary))
+    }
 }
 
 /// The phone topic, kept as a generic password in the login Keychain: it works like a password,

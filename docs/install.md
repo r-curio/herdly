@@ -157,6 +157,14 @@ Hook records keep some conversation text on disk until they are pruned ([event r
 
 ## Uninstall
 
+In **Settings → General**, choose **Uninstall…** at the bottom and confirm. Herdly disconnects Codex and every Claude folder it set up, turns off launch at login, deletes its support folder, preferences and any phone-alert Keychain item, asks macOS to reset its Automation permissions, moves itself to the Trash and quits. Agent settings lose only what Herdly added. If an agent can't be disconnected, Herdly says why and stays installed, so you can fix that and try again. That includes an agent folder on a drive that isn't connected: connect it first. A folder you renamed or moved since setup looks deleted, so put it back before uninstalling, or remove the entries that run `HerdlyHook` from its settings yourself. A request that was still waiting can leave an empty events folder behind in `~/Library/Application Support/Herdly`.
+
+Dragging `Herdly.app` to the Trash removes only the app. The agents keep running Herdly's helper, and a reinstall skips onboarding.
+
+### Uninstall by hand
+
+Use these steps when the button isn't available, such as in an older version:
+
 1. In Herdly's General settings, turn off **Launch at login**. This unregisters only Herdly's main-app login item. If the control is unavailable, open **System Settings › General › Login Items & Extensions** and remove Herdly there.
 2. In **Settings → Agents**, turn off the Codex row's switch, which runs Undo Setup at once. Herdly removes exactly the hooks and config lines it added, restores the original files byte for byte when they are unchanged since install, deletes its helper, its own event records and its backups, and leaves everything else in `~/.codex` alone. Skip this step if Herdly was never connected. Turn off each Claude Code row's switch the same way; each undoes that folder's setup in its `settings.json` (see [Claude setup](claude-setup.md#ownership-and-undo)).
 3. Quit Herdly from its menu.

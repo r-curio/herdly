@@ -134,6 +134,8 @@ struct Controls: View {
             ZStack {
                 ControlsDetail(section: selection, model: model)
                     .id(selection)
+                    // An agent switched on mid-uninstall would be set up again behind it (#527).
+                    .disabled(model.uninstalling)
                     .transition(SettingsMotion.pageTransition(reduceMotion: reduceMotion))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1606,7 +1608,7 @@ private struct ClaudeAccountUsageRow: View {
 }
 
 /// The General pane holds the notch preview, the Display, Strip, Usage, Sprite and Session list choices
-/// (ending with Keep new cards open), and Launch at login under Startup; every change applies at once.
+/// (ending with Keep new cards open), Launch at login under Startup, and Uninstall Herdly last; every change but that one applies at once.
 private struct GeneralControls: View {
     @ObservedObject var model: Companion
 
@@ -1751,6 +1753,15 @@ private struct GeneralControls: View {
                         .accessibilityLabel("Launch at login error: \(error)")
                 }
             }
+
+            SettingsCard {
+                SettingsRow(title: "Uninstall Herdly", detail: nil) {
+                    Button(model.uninstalling ? "Uninstalling…" : "Uninstall…", role: .destructive, action: model.confirmUninstall)
+                        .disabled(model.uninstalling)
+                        .accessibilityLabel(model.uninstalling ? "Uninstalling Herdly" : "Uninstall Herdly…")
+                }
+            }
+            .padding(.top, 18)
         }
     }
 }

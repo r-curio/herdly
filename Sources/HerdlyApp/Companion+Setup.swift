@@ -60,7 +60,10 @@ extension Companion {
         return Task { @MainActor [weak self] in
             let (snapshot, helperUpdated) = await Task.detached {
                 // Only Herdly's own unchanged helper is replaced; Codex's files are never touched here.
-                let refresh = BundledHelper.validated.flatMap { try? CodexSetupInstaller().refreshHelper(roots: roots, helper: $0) }
+                var refresh: HelperRefreshResult?
+                if let helper = BundledHelper.validated {
+                    refresh = await ClaudeSetupWrites.shared.run { try? CodexSetupInstaller().refreshHelper(roots: roots, helper: helper) }
+                }
                 let capabilities = CodexSetupDetection.capabilities()
                 return (CodexSetupDetection.setupSnapshot(roots: roots, capabilities: capabilities), refresh == .updated)
             }.value
@@ -135,9 +138,10 @@ extension Companion {
             }
             let result = await Task.detached {
                 do {
-                    return SetupInstallResult.success(
+                    return SetupInstallResult.success(try await ClaudeSetupWrites.shared.configure {
                         try CodexSetupInstaller().install(plan, roots: roots, helper: helper,
-                                                          capabilities: snapshot.capabilities))
+                                                          capabilities: snapshot.capabilities)
+                    })
                 } catch {
                     return SetupInstallResult.failure(error.localizedDescription)
                 }
@@ -167,17 +171,14 @@ extension Companion {
         return Task { @MainActor [weak self] in
             guard let self else { return }
             let result = await Task.detached {
-                do { return SetupUndoResult.success(try CodexSetupInstaller().undo(roots: roots)) }
+                do { return SetupUndoResult.success(try await ClaudeSetupWrites.shared.run { try CodexSetupInstaller().undo(roots: roots) }) }
                 catch { return SetupUndoResult.failure(error.localizedDescription) }
             }.value
             switch result {
             case .success(let status):
                 self.setupStatus = status
                 self.setupInstalled = false
-                if self.eventsPath == roots.eventsDirectory.path {
-                    self.eventsPath = ""
-                    UserDefaults.standard.removeObject(forKey: "approvalEventsPath")
-                }
+                self.forgetCodexEvents()
                 // The row reads Off with its switch off; Codex's own approval and sandbox settings are untouched.
                 self.setupMessage = ""
             case .failure(let message):
@@ -185,6 +186,13 @@ extension Companion {
                 self.refreshSetup()
             }
         }
+    }
+
+    /// Codex's setup is gone, so stop watching the events folder it delivered to.
+    func forgetCodexEvents() {
+        guard eventsPath == setupRoots.eventsDirectory.path else { return }
+        eventsPath = ""
+        UserDefaults.standard.removeObject(forKey: "approvalEventsPath")
     }
 
     /// What the open queue says while it is empty, from both setups' connection status. Preview

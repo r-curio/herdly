@@ -537,6 +537,11 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     /// True while onboarding waits for Connect: terminals aren't started, sessions aren't scanned, the
     /// Codex daemon isn't contacted and `gh` doesn't run (`releaseOnboardingHold`).
     var onboardingHold = false
+    /// True from the confirmed uninstall until it stops or Herdly quits (Uninstaller.swift, #527).
+    @Published var uninstalling = false
+    /// True once every agent is disconnected and Herdly's own files are going. Until then the notch keeps
+    /// working, because sessions may still be waiting on it.
+    private(set) var removingFiles = false
 
     private func claudeApprovalRootKey(sourceScope: String, events: URL, installationID: String) -> ClaudeApprovalRootKey {
         ClaudeApprovalRootKey(sourceScope: sourceScope,
@@ -893,7 +898,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     /// on it: each one checks the pause against the clock.
     private var notificationPauseEnd: Timer?
     private var panel: NotchPanel!
-    private var controls: NSWindow?
+    private(set) var controls: NSWindow?
     private lazy var feedback = FeedbackWindowController { [unowned self] in self.feedbackAppDetails() }
     private var controlsAnimationGeneration = 0
     private var controlsAnimatingOut = false
@@ -1449,6 +1454,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard sender === controls else { return true }
+        // Settings shows the uninstall's progress and holds its alerts.
+        guard !uninstalling else { return false }
         dismissControls(animated: !reduceMotion)
         return false
     }
@@ -1682,6 +1689,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
             let desktopEvents = result.1
             let readState = result.2
             let claudeObservationScans = result.8
+            // A scan that was already running must not write receipts into a folder being deleted.
+            guard !removingFiles else { return }
             guard eventsPath.isEmpty || eventsPath == events.path else { scanning = false; refresh(); return }
             self.rolloutCache = scan.rolloutCache
             self.hookCache = result.13
@@ -2009,6 +2018,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     }
 
     func refresh() {
+        guard !removingFiles else { return }
         // A result row's finished Open folds the panel back; collapsing refreshes on its own (#322).
         if settleRowOpenFold() { return }
         scanReminders()
@@ -2899,6 +2909,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     }
     @objc func quit() { NSApplication.shared.terminate(nil) }
 
+    /// Stops everything that writes the support folder and takes away the windows that could ask for it:
+    /// only `refresh` brings the notch back.
+    func beginRemovingFiles() {
+        removingFiles = true
+        timer?.invalidate()
+        panel.orderOut(nil)
+        onboarding?.close()
+    }
+
     @objc func showFeedback() { feedback.show() }
 
     /// What "Include app details" sends: versions and connection state only, read when the window opens.
@@ -2937,7 +2956,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
 
     /// Persists unacknowledged completions and acknowledgments atomically whenever they change.
     func saveCompletions() {
-        guard previewMode == nil else { return }
+        guard previewMode == nil, !removingFiles else { return }
         let snapshot = agentQueue.snapshot
         guard snapshot != savedSnapshot else { return }
         if AttentionSnapshotStore.save(snapshot, to: Companion.snapshotURL) { savedSnapshot = snapshot }
