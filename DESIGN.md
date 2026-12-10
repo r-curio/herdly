@@ -475,6 +475,20 @@ The status item opens a standard native menu, in this order: the "Herdly" headin
 
 - **Pause notifications** (#456): a submenu of "For 1 hour", "Until tomorrow", and "Until I resume". While paused the item has no submenu and reads "Resume notifications (paused until 14:30)", the time in the user's short time format and the weekday too when the end is on another day, or just "Resume notifications" for Until I resume; choosing it resumes. The title is redrawn each time the menu opens. Nothing on the strip shows a pause.
 
+## Onboarding Window
+
+Opened by the first launch with no setup (#516; Paper "Herdly · First-run onboarding (2026-12-10)", frames aTJ, aU9, a17Q, a1LD, aVN, a13W, a1J7 and aUY). It uses the Settings window's materials, not the notch's. Behavior is in [First launch](docs/product.md#first-launch).
+
+- **Window:** 540pt wide, sized to its step, titled and closable with a transparent title bar; #131313 in dark mode like Settings. Content starts 44pt down with 32pt side, 8pt top and 28pt bottom padding and 18pt gaps. A step taller than the display scrolls above the footer.
+- **Type and cards:** a 22pt semibold title and no subtitle. Rows sit in cards on the section fill with 12pt corners, 14pt side padding and hairline dividers; names are 13pt, statuses 12pt secondary, switches mini.
+- **Footer:** 60pt under a hairline, with one secondary button on the left and one prominent button on the right, 28pt high with 7pt corners, at 40% opacity when disabled. Return presses the prominent button, Esc is Set Up Later on the first step and Done on What changes, ⌘[ is Back, and ⌘W closes.
+- **Welcome:** "All your agents, in one notch" over a black sample of the notch with four sessions: display only, read by VoiceOver as one element.
+- **Agents:** 52pt rows with a 28pt app icon. A missing agent has a plain symbol tile, a dimmed name, "Not installed" and a disabled switch. "See what changes…" is a link under the card; it opens What changes in the same window, with 40pt rows of a monospaced path and what is added.
+- **Terminals:** 38pt rows: Ghostty, Terminal.app, iTerm2, WezTerm, Rex and Herdr app, then tmux, Zellij and herdr under a "Multiplexers" heading. "Not found" sits before the switch until it is turned on.
+- **Problems:** a 12pt line in the attention color under its row, without a dot, and at most one 22pt button at its trailing edge.
+- **Ready:** 44pt rows for Open at login and the notch's shortcut.
+- **VoiceOver:** each row is one switch, read as its name, then its status. A new step moves VoiceOver to its title.
+
 ## Send Feedback Window
 
 Opened from "Send Feedback" in the menu bar item (Paper "Herdly Settings", page "Send feedback (2026-11-24)", frames 02–05). It uses the Settings window's materials, not the notch's.

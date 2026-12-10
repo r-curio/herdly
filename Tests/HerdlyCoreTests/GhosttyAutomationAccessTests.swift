@@ -24,10 +24,3 @@ import Testing
     #expect(GhosttyControlsPolicy.afterFailedScan(.denied) == .applyAccess)
     #expect(GhosttyControlsPolicy.afterFailedScan(.ghosttyNotRunning) == .applyAccess)
 }
-
-@Test func firstRunOfferAppearsOnceBeforeAnyChoice() {
-    #expect(GhosttyControlsPolicy.shouldOfferFirstRun(offeredBefore: false, storedPreference: nil))
-    #expect(!GhosttyControlsPolicy.shouldOfferFirstRun(offeredBefore: true, storedPreference: nil))
-    #expect(!GhosttyControlsPolicy.shouldOfferFirstRun(offeredBefore: false, storedPreference: true))
-    #expect(!GhosttyControlsPolicy.shouldOfferFirstRun(offeredBefore: false, storedPreference: false))
-}

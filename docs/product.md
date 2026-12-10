@@ -406,9 +406,14 @@ Agreed with the user on 2026-10-11 ([issue #213](https://github.com/r-curio/herd
 - **herdr:** its Claude integration missing or not current while Herdly has seen Claude in herdr: the exact `herdr integration install claude` command. herdr unavailable (not running, unsupported protocol, untrusted socket and similar): generic wording. Until ADR 0009's gate opens, Herdly does not contact herdr and the badge reads Not in use.
 - **Ghostty without `tty`:** "Update Ghostty", decided by checking that Ghostty exposes each terminal's `tty`. ADR 0011's sole-terminal rule still applies; a second Ghostty tab, window or quick terminal brings this guidance back.
 
-### First-launch offer
+### First launch
 
-On the first interactive launch, the one-time "Use Ghostty with Herdly?" sheet becomes a single offer listing every installed terminal and multiplexer, each with a checkbox, plus Select all. Checkboxes start unchecked. Each app the user checks shows its own macOS permission prompt, one at a time; an app that isn't running is asked when it next launches. Not Now leaves everything off. Users who have already passed the first launch get no sheet; the Settings card's "sessions seen here" line offers each app instead.
+The first interactive launch with no setup opens one onboarding window (#516). It replaces both the Settings window that launch opened and the one-time "Use Ghostty with Herdly?" sheet. Anyone who already has a setup, has chosen a terminal switch, or answered that sheet never sees it, and a launch while Herdly is a login item stays quiet. **Set Up Later** and the close button leave everything off. The window doesn't come back by itself, and Settings still does everything; quitting Herdly with the window open and nothing connected shows it again next time.
+
+1. **Agents.** Codex and Claude Code each have a switch, on when the agent is installed and setup can run. A missing agent reads "Not installed" and its switch is disabled; one that can't be set up for another reason shows the same reason as Settings. **See what changes…** lists each file and what is added for the agents that are on, and **Show Full Text** opens the exact setup preview.
+2. **Terminals.** Every supported terminal and multiplexer is listed. The ones Herdly finds start on. The others read "Not found" and start off, and can still be turned on, which shows "Herdly can't find <name>." under the row.
+3. **Connect.** Before Connect, Herdly changes no agent's files, turns no terminal on, scans no sessions and asks macOS for nothing; it reads only what it needs to show the switches and the preview. Connect runs the existing setup for each agent that is on, then applies the terminal switches. macOS asks about Ghostty, iTerm2 and Terminal.app one at a time, and only for those that are running; the others are asked when they next open. Back and Connect are disabled meanwhile. Don't Allow turns that terminal back off and shows "Herdly isn't allowed to control <name>." with **Open Settings…**; Continue still works. An agent whose setup fails shows its failure message on the Agents step and is never reported as connected.
+4. **Ready.** **Open at login** is the launch-at-login setting, off until the user turns it on. The row below it shows the notch's current shortcut. Settings keeps each agent's Restart required line until a new session starts.
 
 ### Notch
 
@@ -458,7 +463,7 @@ The first desktop investigation (its lasting facts are in [desktop read state](d
 - Validate the proposed module boundaries and transport in [architecture.md](architecture.md) against the required integration checks.
 
 
-CLI lab completions now enter the shared notch after matching session/turn completion evidence. Ghostty navigation is opt-in once and remembered across launches; the first launch offers it before macOS asks for Automation access; uncertain targeting retains the notification. See [CLI integration](cli-notch-integration.md).
+CLI lab completions now enter the shared notch after matching session/turn completion evidence. Ghostty navigation is opt-in once and remembered across launches; [the first launch](#first-launch) turns it on at Connect when Ghostty is found and left on, and macOS then asks for Automation access; uncertain targeting retains the notification. See [CLI integration](cli-notch-integration.md).
 
 
 A handed-back approval reminder clears when the exact originating session/turn completes or is explicitly canceled. Cancellation does not create a successful-completion notification. Missing logs and application focus alone do not clear approval reminders.

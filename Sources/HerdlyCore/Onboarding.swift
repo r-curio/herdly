@@ -1,0 +1,370 @@
+import Foundation
+
+// The rules of the first-launch window (#516, product.md "First launch"): who sees it, where its
+// switches start, its steps, what Connect does and in which order, and how a denial or a failed setup
+// shows. The window and everything that touches the Mac are HerdlyApp's (`OnboardingWindow.swift`,
+// `Companion+Onboarding.swift`).
+
+/// What decides whether a launch opens onboarding.
+public struct OnboardingLaunch: Equatable, Sendable {
+    /// The preference that remembers `answered`. The key is the former Ghostty offer's, so anyone who
+    /// answered that never sees onboarding.
+    public static let answeredKey = "ghosttyFirstRunOffered"
+
+    /// False for smoke tests, probes and preview queues.
+    public var interactive: Bool
+    /// Herdly is a login item, so this may be a quiet login launch.
+    public var opensAtLogin: Bool
+    /// Onboarding was connected or put off, or an earlier version's Ghostty offer was answered.
+    public var answered: Bool
+    /// An install record exists for Codex or any Claude folder.
+    public var agentSetUp: Bool
+    /// An events folder was chosen or given for this launch.
+    public var watchesEvents: Bool
+    /// The terminal switches stored so far.
+    public var storedSwitches: [TerminalHost: Bool]
+
+    public init(interactive: Bool, opensAtLogin: Bool, answered: Bool, agentSetUp: Bool, watchesEvents: Bool,
+                storedSwitches: [TerminalHost: Bool]) {
+        self.interactive = interactive
+        self.opensAtLogin = opensAtLogin
+        self.answered = answered
+        self.agentSetUp = agentSetUp
+        self.watchesEvents = watchesEvents
+        self.storedSwitches = storedSwitches
+    }
+
+    /// Any stored switch is the user's own choice, except herdr's off, which Herdly writes by itself
+    /// (`TerminalHostSwitches.restore`).
+    private var choseTerminal: Bool {
+        storedSwitches.contains { host, on in host != .herdr || on }
+    }
+
+    public var showsOnboarding: Bool {
+        interactive && !opensAtLogin && !answered && !agentSetUp && !watchesEvents && !choseTerminal
+    }
+}
+
+/// One file setup changes, and what it adds there.
+public struct OnboardingFileChange: Equatable, Hashable, Sendable {
+    public let path: String
+    public let adds: String
+
+    public init(path: String, adds: String) {
+        self.path = path
+        self.adds = adds
+    }
+
+    /// Nil when the plan adds nothing to the file.
+    private init?(path: String, parts: [String]) {
+        guard let first = parts.first else { return nil }
+        self.init(path: path, adds: ([first.prefix(1).uppercased() + first.dropFirst()] + parts.dropFirst()).joined(separator: ", "))
+    }
+
+    /// Codex's files, from a ready plan. Paths are shown as given.
+    public static func codex(_ plan: CodexSetupPlan, hooksPath: String, configPath: String) -> [OnboardingFileChange] {
+        [OnboardingFileChange(path: hooksPath, adds: "Hooks"),
+         OnboardingFileChange(path: configPath, parts: [plan.hooksFlagAdded ? "hooks on" : nil,
+                                                        plan.trustRecords.isEmpty ? nil : "hook trust",
+                                                        plan.titleAdded ? "tab title" : nil].compactMap { $0 })]
+            .compactMap { $0 }
+    }
+
+    /// A Claude folder's settings file, from a ready plan.
+    public static func claude(_ plan: ClaudeSetupPlan, settingsPath: String) -> [OnboardingFileChange] {
+        [OnboardingFileChange(path: settingsPath, parts: [plan.ownedHooks.isEmpty ? nil : "hooks",
+                                                          plan.usageStatus == .ready ? "usage status line" : nil,
+                                                          plan.ownedEnvironment.isEmpty ? nil : "tab title"].compactMap { $0 })]
+            .compactMap { $0 }
+    }
+}
+
+/// One agent as detection found it, from the same row Settings › Agents shows.
+public struct OnboardingAgent: Equatable, Sendable {
+    public let installed: Bool
+    public let row: AgentSettingsRow
+    public let changes: [OnboardingFileChange]
+
+    public init(installed: Bool, row: AgentSettingsRow, changes: [OnboardingFileChange] = []) {
+        self.installed = installed
+        self.row = row
+        self.changes = changes
+    }
+
+    /// Why setup can't run, in Settings' words; empty when it can, or when the agent is missing.
+    var reasons: [String] {
+        guard installed, !row.canTurnOn, !row.hooksInstalled else { return [] }
+        return row.lines.map { line in
+            switch line {
+            case .restart(let text), .note(let text): text
+            case .problem(let problem, _): AgentRowLine.text(problem, value: problem.value)
+            }
+        }
+    }
+}
+
+extension TerminalHost {
+    /// Whether macOS asks before Herdly may control this app.
+    public var needsAutomationAccess: Bool {
+        switch self {
+        case .ghostty, .iTerm2, .terminalApp: true
+        case .wezTerm, .rex, .herdrApp, .tmux, .zellij, .herdr: false
+        }
+    }
+}
+
+/// How setup ended for one agent.
+public enum OnboardingSetup {
+    /// The line to show when setup did not work, nil when it did. Success needs an install record, a
+    /// working status and no failure message, so a doubtful result is never shown as connected.
+    public static func failure(installed: Bool, working: Bool, message: String, statusText: String) -> String? {
+        if !message.isEmpty { return message }
+        return installed && working ? nil : statusText
+    }
+}
+
+/// What moving one terminal's switch led to.
+public enum OnboardingTerminalResult: Equatable, Sendable {
+    case applied
+    /// macOS doesn't let Herdly control the app; its switch is off again.
+    case denied
+}
+
+/// The next thing Connect does. One at a time: the next is chosen once this one's result is recorded.
+public enum OnboardingAction: Equatable, Sendable {
+    case configure(AgentSource)
+    case setTerminal(TerminalHost, on: Bool)
+}
+
+/// The window's state. Nothing here acts: choices only change this value, and only `beginConnect` makes
+/// `nextAction` return something to do.
+public struct OnboardingFlow: Equatable, Sendable {
+    public enum Step: Equatable, Sendable {
+        case welcome
+        case agents
+        /// "See what changes…", over the agents step.
+        case changes
+        case terminals
+        case ready
+    }
+
+    public static let agentOrder: [AgentSource] = [.codex, .claude]
+    /// The design's order, which differs from Settings'.
+    public static let terminalOrder: [TerminalHost] = [.ghostty, .terminalApp, .iTerm2, .wezTerm, .rex, .herdrApp]
+    public static let multiplexerOrder: [TerminalHost] = [.tmux, .zellij, .herdr]
+
+    public private(set) var step = Step.welcome
+    /// Nil for an agent until its detection lands.
+    public private(set) var agents: [AgentSource: OnboardingAgent] = [:]
+    /// Agents whose setup succeeded from this window.
+    public private(set) var connected: Set<AgentSource> = []
+    public private(set) var found: Set<TerminalHost>
+    public private(set) var connecting = false
+    private var agentChoices: [AgentSource: Bool] = [:]
+    private var failures: [AgentSource: String] = [:]
+    /// Where the window's terminal switches stand.
+    private var selected: Set<TerminalHost>
+    /// The terminals actually switched on.
+    private var applied: Set<TerminalHost> = []
+    private var denied: Set<TerminalHost> = []
+    private var hasConnected = false
+    private var triedAgents: Set<AgentSource> = []
+    private var triedTerminals: Set<TerminalHost> = []
+    private var deniedThisTime = false
+
+    /// Found terminals start on and the others off.
+    public init(found: Set<TerminalHost>) {
+        self.found = found
+        selected = found
+    }
+
+    // MARK: Agents
+
+    public mutating func detected(_ agent: AgentSource, _ value: OnboardingAgent) { agents[agent] = value }
+
+    /// Set up from this window, or already set up, such as from Settings while this window was open.
+    public func isConnected(_ agent: AgentSource) -> Bool {
+        failures[agent] == nil && (connected.contains(agent) || agents[agent]?.row.hooksInstalled == true)
+    }
+
+    public func isOn(_ agent: AgentSource) -> Bool {
+        isConnected(agent) || (canChange(agent) && agentChoices[agent] ?? true)
+    }
+
+    /// Undo stays in Settings, so a connected agent's switch no longer moves here.
+    public func canChange(_ agent: AgentSource) -> Bool {
+        !isConnected(agent) && agents[agent]?.row.canTurnOn == true
+    }
+
+    public mutating func set(_ agent: AgentSource, on: Bool) {
+        guard canChange(agent) else { return }
+        agentChoices[agent] = on
+        if !on { failures[agent] = nil }
+    }
+
+    /// The dim text before the switch.
+    public func status(_ agent: AgentSource) -> String? {
+        guard let value = agents[agent] else { return "Checking" }
+        return value.installed ? value.row.badge == nil ? "Checking" : nil : "Not installed"
+    }
+
+    /// The lines under the row: a failed setup's message, then why setup can't run.
+    public func problems(_ agent: AgentSource) -> [String] {
+        let reasons = agents[agent]?.reasons ?? []
+        guard let failure = failures[agent] else { return reasons }
+        return [failure] + reasons.filter { $0 != failure }
+    }
+
+    /// The agents Connect would set up now.
+    public var agentsToConnect: [AgentSource] { Self.agentOrder.filter { isOn($0) && !isConnected($0) } }
+
+    /// What Connect would write for the agents that are on.
+    public var changes: [OnboardingFileChange] { agentsToConnect.flatMap { agents[$0]?.changes ?? [] } }
+
+    // MARK: Terminals
+
+    public func isOn(_ host: TerminalHost) -> Bool { selected.contains(host) }
+
+    public mutating func set(_ host: TerminalHost, on: Bool) {
+        if on { selected.insert(host) } else { selected.remove(host) }
+        denied.remove(host)
+    }
+
+    public enum TerminalProblem: Equatable, Sendable {
+        case notFound(TerminalHost)
+        case notAllowed(TerminalHost)
+
+        public var message: String {
+            switch self {
+            case .notFound(let host): "Herdly can't find \(host.displayName)."
+            case .notAllowed(let host): "Herdly isn't allowed to control \(host.displayName)."
+            }
+        }
+    }
+
+    public func status(_ host: TerminalHost) -> String? { found.contains(host) || isOn(host) ? nil : "Not found" }
+
+    public func problem(_ host: TerminalHost) -> TerminalProblem? {
+        if denied.contains(host) { return .notAllowed(host) }
+        return isOn(host) && !found.contains(host) ? .notFound(host) : nil
+    }
+
+    // MARK: Steps
+
+    /// Whether the terminals step still has something to apply; otherwise its button reads Continue.
+    public var needsConnect: Bool { !hasConnected || !agentsToConnect.isEmpty || selected != applied }
+
+    public var primaryTitle: String {
+        switch step {
+        case .welcome: "Get Started"
+        case .agents: "Continue"
+        case .terminals: needsConnect || connecting ? "Connect" : "Continue"
+        case .changes, .ready: "Done"
+        }
+    }
+
+    public var secondaryTitle: String {
+        switch step {
+        case .welcome: "Set Up Later"
+        case .agents, .terminals: "Back"
+        case .changes: "Show Full Text"
+        case .ready: "Open Settings"
+        }
+    }
+
+    /// Continue waits for both detections, so Connect never skips an agent that was still being checked.
+    public var primaryEnabled: Bool {
+        guard !connecting else { return false }
+        return step != .agents || Self.agentOrder.allSatisfy { agents[$0]?.row.badge != nil }
+    }
+
+    public var secondaryEnabled: Bool { !connecting }
+
+    /// Moves on from a step whose button only navigates. Connect goes through `beginConnect`, and Done on
+    /// the last step closes the window.
+    public mutating func goForward() {
+        guard primaryEnabled else { return }
+        switch step {
+        case .welcome, .changes: step = .agents
+        case .agents: step = .terminals
+        case .terminals: if !needsConnect { step = Self.stepAfterConnect }
+        case .ready: break
+        }
+    }
+
+    public mutating func goBack() {
+        guard secondaryEnabled else { return }
+        switch step {
+        case .agents: step = .welcome
+        case .changes: step = .agents
+        case .terminals: step = .agents
+        case .welcome, .ready: break
+        }
+    }
+
+    public mutating func showChanges() {
+        if step == .agents, !changes.isEmpty { step = .changes }
+    }
+
+    /// Where a finished Connect leads.
+    static let stepAfterConnect = Step.ready
+
+    // MARK: Connect
+
+    /// `applied` is the terminals switched on now. False when there is nothing to start.
+    public mutating func beginConnect(applied: Set<TerminalHost>) -> Bool {
+        guard step == .terminals, !connecting, needsConnect else { return false }
+        self.applied = applied
+        for agent in agentsToConnect { failures[agent] = nil }
+        triedAgents = []
+        triedTerminals = []
+        deniedThisTime = false
+        hasConnected = true
+        connecting = true
+        return true
+    }
+
+    /// The next action, or nil once Connect is done, which also moves to the step that follows. Agents
+    /// come first. Then come the running apps macOS may ask about, one at a time in the window's order;
+    /// the rest follow, so an app that isn't running is switched on without asking and is asked when it
+    /// next opens. Switches are read as they stand now; one moved later needs another Connect.
+    public mutating func nextAction(isRunning: (TerminalHost) -> Bool) -> OnboardingAction? {
+        guard connecting else { return nil }
+        if let agent = agentsToConnect.first(where: { !triedAgents.contains($0) }) {
+            triedAgents.insert(agent)
+            return .configure(agent)
+        }
+        let waiting = (Self.terminalOrder + Self.multiplexerOrder).filter {
+            !triedTerminals.contains($0) && selected.contains($0) != applied.contains($0)
+        }
+        if let host = waiting.first(where: { isOn($0) && $0.needsAutomationAccess && isRunning($0) }) ?? waiting.first {
+            triedTerminals.insert(host)
+            return .setTerminal(host, on: isOn(host))
+        }
+        connecting = false
+        if triedAgents.contains(where: { failures[$0] != nil }) {
+            step = .agents
+        } else if !deniedThisTime, !needsConnect {
+            step = Self.stepAfterConnect
+        }
+        return nil
+    }
+
+    /// Records one agent's setup; `failure` is its message, nil when it worked.
+    public mutating func configured(_ agent: AgentSource, failure: String?) {
+        failures[agent] = failure
+        if failure == nil { connected.insert(agent) } else { connected.remove(agent) }
+    }
+
+    public mutating func terminalSet(_ host: TerminalHost, on: Bool, _ result: OnboardingTerminalResult) {
+        switch result {
+        case .applied:
+            if on { applied.insert(host) } else { applied.remove(host) }
+        case .denied:
+            applied.remove(host)
+            selected.remove(host)
+            denied.insert(host)
+            deniedThisTime = true
+        }
+    }
+}

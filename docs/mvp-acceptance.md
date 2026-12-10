@@ -41,7 +41,7 @@ Run this on the packaged artifact after checking its checksum, and note its mani
 
 | # | Step | Expected | Result |
 | --- | --- | --- | --- |
-| I1 | `shasum -a 256 -c` on the zip, unzip, move to `/Applications`, open. | A `notarized` build opens without a Gatekeeper warning (an `unsigned-dev` build is refused once and needs Open Anyway) and launches as a menu-bar app that opens its Settings window. | |
+| I1 | `shasum -a 256 -c` on the zip, unzip, move to `/Applications`, open. | A `notarized` build opens without a Gatekeeper warning (an `unsigned-dev` build is refused once and needs Open Anyway) and launches as a menu-bar app that opens its onboarding window on a first launch with no setup. | |
 | I2 | Before Configure Codex, copy `~/.codex/config.toml` and `~/.codex/hooks.json` aside. In **Settings → Agents**, choose the Codex row's **⋯ → Show Setup Changes…**. | Preview lists the versions from the requirements table as supported and shows every line it would add. | |
 | I3 | Turn on the Codex row's switch (runs Configure Codex). Diff both files against the copies. | Only the lines listed under "Connect Codex" in install.md were added; approval and sandbox settings unchanged. Helper present at `~/Library/Application Support/Herdly/HerdlyHook`. | |
 | I4 | Start a new `codex` session in Ghostty and answer Codex's trust prompt. | Herdly shows connected; the session's row appears with a session-id title. | |
