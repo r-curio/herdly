@@ -41,10 +41,13 @@ _Avoid_: Pane mapping, pane match
 The name Codex desktop gives a Codex session and shows in its sidebar. The companion displays it when Codex has recorded one and never invents a substitute; a session without one is labelled by its shortened identifier.
 
 **Weekly limit**:
-Codex's own figure for how much of its weekly usage window is used, read from the newest session rollout. The companion shows it on the strip while the window has not reset and never estimates it itself.
+Codex's own figure for how much of its weekly usage window is used, for the chosen usage account. The companion shows it on the strip while the window has not reset and never estimates it itself.
 
 **Five-hour limit**:
 Codex's own figure for how much of its five-hour usage window is used, reported together with the weekly limit. The companion shows it beside the weekly limit only while Codex reports one that has not reset; a plan without a short window shows nothing in its place.
+
+**Usage account**:
+The signed-in account whose limits an agent's ring shows, chosen per agent in Settings › General › Usage and matched by the agent's own ID, never by name or email. A Claude usage account is a person within an organization; a Codex one is a person within a workspace. It may be one the agent is already signed in to, or one the user signed in to from Herdly, which Herdly keeps apart. When it cannot be confirmed or read its limits are unknown, and no other account's stand in.
 
 **Usage window choice**:
 Which of an agent's usage windows the strip draws: five-hour, weekly, both, or neither, chosen separately for Codex and Claude in Settings › General › Usage. A hidden window is still read; it is only not drawn, and an agent with both hidden has no ring. A plan without a five-hour window cannot show one.

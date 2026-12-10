@@ -30,18 +30,30 @@ private func json(_ object: Any) -> Data { try! JSONSerialization.data(withJSONO
     for status: Int32 in [1, 36, 51, 128, 255] {
         #expect(ClaudeAccountUsage.loginRead(exitStatus: status, output: saved) == .refused)
     }
-    #expect(ClaudeAccountUsage.securityArguments == ["find-generic-password", "-s", "Claude Code-credentials", "-w"])
+    #expect(ClaudeAccountUsage.securityArguments(service: "Claude Code-credentials")
+        == ["find-generic-password", "-s", "Claude Code-credentials", "-w"])
 }
 
-@Test func aRefusedKeychainReadStopsPollingUntilTheUserAsksAgain() throws {
-    #expect(ClaudeAccountUsage.Status.refused.nextPoll == nil)
-    #expect(ClaudeAccountUsage.Status.off.nextPoll == nil)
-    #expect(ClaudeAccountUsage.Status.refused.reading == nil)
-    #expect(ClaudeAccountUsage.Status.refused.detail == ClaudeAccountUsage.keychainDenied)
-    #expect(ClaudeAccountUsage.Status.unavailable(ClaudeAccountUsage.expiredLogin).nextPoll == ClaudeAccountUsage.retryInterval)
-    let reading = try #require(ClaudeAccountUsage.reading(
-        json(["seven_day": ["utilization": 5, "resets_at": "2026-12-04T08:00:00Z"]]), observedAt: 0))
-    #expect(ClaudeAccountUsage.Status.ready(reading).nextPoll == ClaudeAccountUsage.pollInterval)
+@Test func eachClaudeFolderHasItsOwnKeychainItem() {
+    func service(_ folder: String) -> String { ClaudeAccountUsage.keychainService(folder: folder, defaultFolder: "/Users/sam/.claude") }
+    #expect(service("/Users/sam/.claude") == "Claude Code-credentials")
+    // `printf %s /Users/sam/.claude-work | shasum -a 256`
+    #expect(service("/Users/sam/.claude-work") == "Claude Code-credentials-6b58ea1b")
+    // The path is hashed as NFC, however the file system spells it.
+    #expect(service("/Users/sam/cafe\u{301}") == service("/Users/sam/caf\u{e9}"))
+}
+
+@Test func accountIsThePersonWithinTheOrganization() throws {
+    let person = "11111111-1111-4111-8111-111111111111", team = "22222222-2222-4222-8222-222222222222"
+    let body = json(["account": ["uuid": person, "email": "sam@example.com"], "organization": ["uuid": team, "name": "Acme\nStudio"]])
+    #expect(ClaudeAccountUsage.account(body) == UsageAccount(id: "\(person)/\(team)", name: "Acme Studio", email: "sam@example.com"))
+    let unnamed = json(["account": ["uuid": person, "email": "sam@example.com"], "organization": ["uuid": team, "name": ""]])
+    #expect(ClaudeAccountUsage.account(unnamed)?.name == "sam@example.com")
+    // Without both IDs the limits can't be tied to an account.
+    for body in [json(["account": ["uuid": person]]), json(["organization": ["uuid": team, "name": "Acme"]]),
+                 json(["account": ["uuid": "x"], "organization": ["uuid": team]]), Data("no".utf8)] {
+        #expect(ClaudeAccountUsage.account(body) == nil)
+    }
 }
 
 @Test func accountCredentialRejectsMalformedLogins() {
@@ -65,28 +77,17 @@ private func json(_ object: Any) -> Data { try! JSONSerialization.data(withJSONO
     #expect(reading.sevenDay?.resetsAt == 1_796_371_200)
     // The account reading passes the same currency check as a status-line one.
     #expect(reading.current(now: 1_796_000_000) == reading)
-    #expect(ClaudeUsageReading.newest([reading], now: 1_796_000_000) == reading)
 }
 
 @Test func accountReadingLeavesOutMissingOrMalformedWindows() throws {
     let noFive = json(["five_hour": NSNull(), "seven_day": ["utilization": 5, "resets_at": "2026-12-04T08:00:00Z"]])
     let reading = try #require(ClaudeAccountUsage.reading(noFive, observedAt: 0))
     #expect(reading.fiveHour == nil)
-    #expect(ClaudeUsageReading.hasFiveHourLimit([reading]) == false)
+    #expect(ClaudeUsageReading.hasFiveHourLimit(reading) == false)
 
     let bad = json(["five_hour": ["utilization": 140, "resets_at": "2026-12-04T08:00:00Z"],
                     "seven_day": ["utilization": 5, "resets_at": "next week"]])
     #expect(ClaudeAccountUsage.reading(bad, observedAt: 0) == nil)
     #expect(ClaudeAccountUsage.reading(json([1, 2]), observedAt: 0) == nil)
     #expect(ClaudeAccountUsage.reading(Data(count: ClaudeAccountUsage.maximumResponseBytes + 1), observedAt: 0) == nil)
-}
-
-@Test func accountStatusNeverTurnsAFailureIntoAReading() throws {
-    let reading = try #require(ClaudeAccountUsage.reading(
-        json(["seven_day": ["utilization": 5, "resets_at": "2026-12-04T08:00:00Z"]]), observedAt: 0))
-    #expect(ClaudeAccountUsage.status(httpStatus: 200, reading: reading) == .ready(reading))
-    #expect(ClaudeAccountUsage.status(httpStatus: 200, reading: nil).reading == nil)
-    #expect(ClaudeAccountUsage.status(httpStatus: 401, reading: reading).reading == nil)
-    #expect(ClaudeAccountUsage.status(httpStatus: 500, reading: reading).reading == nil)
-    #expect(ClaudeAccountUsage.Status.off.detail == nil)
 }

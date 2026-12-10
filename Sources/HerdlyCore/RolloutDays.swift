@@ -1,7 +1,7 @@
 import Foundation
 
 /// The rollouts in the newest day directories of a Codex sessions tree
-/// (`<root>/<year>/<month>/<day>/*.jsonl`), newest modification first: what `CodexUsageReader`,
+/// (`<root>/<year>/<month>/<day>/*.jsonl`), newest modification first: what `CodexRollouts`,
 /// `SessionDiscovery` and `CodexSubagentReader` each ask for on every scan.
 ///
 /// Each of the three listed about thirty directories every two seconds, which was most of their cost
@@ -31,7 +31,7 @@ enum RolloutDays {
     /// the two seconds of the coarsest timestamps in use (FAT), with a second to spare.
     static let settleTime: Double = 3
 
-    /// At most `limit` rollouts from the newest `CodexUsageReader.maximumDays` day directories under
+    /// At most `limit` rollouts from the newest `CodexRollouts.maximumDays` day directories under
     /// `root`, looking at no more than `maximumYears` years and `maximumMonthsPerYear` months of each.
     ///
     /// `now` is the wall clock in seconds since 1970, the clock directory times are written in: each
@@ -147,7 +147,7 @@ enum RolloutDays {
             var walk = Walk()
             var changed = previous == nil
             var days: [URL] = []
-            let maximumDays = CodexUsageReader.maximumDays
+            let maximumDays = CodexRollouts.maximumDays
             outer: for year in walk.children(of: root, .root, previous, now, &changed).prefix(maximumYears) {
                 for month in walk.children(of: year, .numberedDirectories, previous, now, &changed).prefix(maximumMonthsPerYear) {
                     for day in walk.children(of: month, .numberedDirectories, previous, now, &changed) {

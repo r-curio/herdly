@@ -44,7 +44,7 @@ public enum CodexSubagentReader {
         var duplicates: Set<UUID> = []
         var running: [UUID: (head: Head, activity: Activity)] = [:]
         var tails = 0
-        for entry in CodexUsageReader.newestRollouts(root: root, limit: ReminderReader.maximumChildProbes)
+        for entry in CodexRollouts.newestRollouts(root: root, limit: ReminderReader.maximumChildProbes)
         where now - entry.modified.timeIntervalSince1970 <= SessionDiscovery.maximumAge {
             guard tails < maximumTails else { break }
             guard case let .subagent(head, usable, activity) = rollout(at: entry.url) else { continue }

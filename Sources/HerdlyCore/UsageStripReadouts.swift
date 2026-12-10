@@ -62,8 +62,7 @@ public struct UsageStripReadout: Equatable, Sendable {
     public let source: Source
     /// The inner ring: not reported (no inner ring, not an empty track) or known.
     public let fiveHour: UsageWindowState
-    /// The outer ring. Codex's is always shown, unknown before its first reading; Claude's is not
-    /// reported while its reading has no current seven-day window.
+    /// The outer ring: unknown while the chosen weekly window has no reading, not reported when not chosen.
     public let weekly: UsageWindowState
     let weeklyWindow: WeeklyWindow
 
@@ -117,9 +116,9 @@ public struct UsageStripReadout: Equatable, Sendable {
     }
 }
 
-/// Which usage rings the strip shows and how wide their wing must be (D35). Claude's ring comes
-/// first while its newest reading has a current chosen window, then Codex's, present while any of its
-/// windows is chosen (an empty track and a dash while unknown). Pass readings already filtered to the
+/// Which usage rings the strip shows and how wide their wing must be (D35). Claude's ring comes first,
+/// then Codex's, each present while any of its windows is chosen (an empty track and a dash while
+/// unknown). Pass readings already filtered to the
 /// present (`current(now:)`) so the rings and the wing width agree.
 public enum UsageStripReadouts {
     /// The ring's square.
@@ -139,33 +138,29 @@ public enum UsageStripReadouts {
     /// The strip's content inset on the wing's outer side, part of the wing's width.
     static let contentInset: CGFloat = 8
 
-    /// `claudeWindows` and `codexWindows` are the windows each ring may draw (#488); pass Codex's
-    /// through `UsageWindows.shown(fiveHourAvailable:)` so a plan without a five-hour limit drops it.
-    /// An agent with neither window chosen has no ring. Codex's ring stays present while any of its
-    /// windows is chosen: a chosen weekly window with no reading is unknown, and so is a five-hour
-    /// window chosen alone, so the ring never vanishes or reads 0% before Codex reports.
+    /// `claudeWindows` and `codexWindows` are the windows each ring may draw (#488): `.none` for an agent
+    /// that is switched off, which has no ring; otherwise pass the choice through
+    /// `UsageWindows.shown(fiveHourAvailable:)` so a plan without a five-hour limit drops it. A ring stays
+    /// while any of its windows is chosen: a chosen weekly window with no reading is unknown, and so is a
+    /// five-hour window chosen alone, so the ring never vanishes or reads 0% while its account can't be read.
     public static func make(codex: CodexUsageReading?, claude: ClaudeUsageReading?,
                             claudeWindows: UsageWindows = .both,
                             codexWindows: UsageWindows = .both) -> [UsageStripReadout] {
         func state(_ percent: Double?) -> UsageWindowState {
             percent.map { .known(UsageShare(usedPercent: $0)) } ?? .notReported
         }
-        var readouts: [UsageStripReadout] = []
-        let claudeFive = state(claudeWindows.fiveHour ? claude?.fiveHour?.usedPercentage : nil)
-        let claudeSeven = state(claudeWindows.weekly ? claude?.sevenDay?.usedPercentage : nil)
-        if claudeFive.isShown || claudeSeven.isShown {
-            readouts.append(UsageStripReadout(source: .claude, fiveHour: claudeFive, weekly: claudeSeven,
-                                              weeklyWindow: claudeWindows.fiveHour ? .sevenDay : .weekly))
+        func readout(_ source: UsageStripReadout.Source, _ windows: UsageWindows, fiveHour: Double?, weekly: Double?,
+                     weeklyWindow: UsageStripReadout.WeeklyWindow) -> UsageStripReadout? {
+            guard windows != .none else { return nil }
+            var five = state(windows.fiveHour ? fiveHour : nil)
+            if windows == UsageWindows(fiveHour: true, weekly: false), five == .notReported { five = .unknown }
+            let week: UsageWindowState = !windows.weekly ? .notReported : weekly == nil ? .unknown : state(weekly)
+            return UsageStripReadout(source: source, fiveHour: five, weekly: week, weeklyWindow: weeklyWindow)
         }
-        if codexWindows.weekly || codexWindows.fiveHour {
-            let codexWeekly: UsageWindowState = !codexWindows.weekly ? .notReported
-                : codex?.weekly == nil ? .unknown : state(codex?.weekly?.usedPercent)
-            var codexFive = state(codexWindows.fiveHour ? codex?.fiveHour?.usedPercent : nil)
-            if codexWindows.fiveHour, !codexWindows.weekly, codexFive == .notReported { codexFive = .unknown }
-            readouts.append(UsageStripReadout(source: .codex, fiveHour: codexFive, weekly: codexWeekly,
-                                              weeklyWindow: .weekly))
-        }
-        return readouts
+        return [readout(.claude, claudeWindows, fiveHour: claude?.fiveHour?.usedPercentage,
+                        weekly: claude?.sevenDay?.usedPercentage, weeklyWindow: claudeWindows.fiveHour ? .sevenDay : .weekly),
+                readout(.codex, codexWindows, fiveHour: codex?.fiveHour?.usedPercent,
+                        weekly: codex?.weekly?.usedPercent, weeklyWindow: .weekly)].compactMap { $0 }
     }
 
     /// The collapsed wing: rings only, which fit the 60pt minimum (`NotchPlacement.trailingWing`).

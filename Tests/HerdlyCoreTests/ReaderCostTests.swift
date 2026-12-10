@@ -67,7 +67,6 @@ func readerCostRolloutReaders() throws {
     Thread.sleep(forTimeInterval: RolloutDays.settleTime + 0.5)
     report("SessionDiscovery.candidates") { _ = SessionDiscovery.candidates(root: root, now: now.timeIntervalSince1970) }
     report("CodexSubagentReader.activity") { _ = CodexSubagentReader.activity(root: root, now: now.timeIntervalSince1970) }
-    report("CodexUsageReader.latest") { _ = CodexUsageReader.latest(root: root) }
 }
 
 /// A hook events directory: `records` records shared by 30 sessions, each naming a herdr pane, with a

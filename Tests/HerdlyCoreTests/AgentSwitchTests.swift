@@ -250,8 +250,7 @@ private func folderSetUpWithUsageOff(_ name: String, settings: Data) throws
     #expect(try Data(contentsOf: folder.roots.settingsURL) == before)
     #expect(ClaudeSetupPlanner.memberData(before, key: "statusLine") == ClaudeSetupPlanner.memberData(original, key: "statusLine"))
     let row = claudeRow(claudeSnapshot(folder.config, support: folder.support))
-    #expect(row.lines.count == 2)   // the restart line and one quiet usage reason
-    #expect(row.lines.contains { if case .note = $0 { true } else { false } })
+    #expect(row.lines.count == 1)   // the restart line alone: the rings don't use the status line
     #expect(!row.lines.contains { if case .problem = $0 { true } else { false } })
 }
 
@@ -486,6 +485,6 @@ private func gatedWrites(to target: URL, entered: AsyncStream<Void>.Continuation
     #expect(!after.usageInstalled)
     let row = claudeRow(after)
     #expect(row.badge == .restartRequired)
-    #expect(row.lines.contains { if case .note = $0 { true } else { false } })
+    #expect(!row.lines.contains { if case .note = $0 { true } else { false } })
     #expect(!row.lines.contains { if case .problem = $0 { true } else { false } })
 }

@@ -251,50 +251,21 @@ private func usagePayload(session: String = sessionA, five: (Double, Double)? = 
     #expect(FileManager.default.fileExists(atPath: setupRoots.helperURL.path))
 }
 
-@Test func stripShowsTheNewestCurrentClaudeReadingAcrossRoots() {
-    func reading(_ scope: String, observedAt: Double, resetsAt: Double = 1_000) -> ClaudeUsageReading {
-        ClaudeUsageReading(sourceScope: scope, sessionID: sessionA,
-                           fiveHour: ClaudeUsageWindow(usedPercentage: 10, resetsAt: resetsAt),
-                           sevenDay: ClaudeUsageWindow(usedPercentage: 20, resetsAt: resetsAt), observedAt: observedAt)
-    }
-    let older = reading("/a", observedAt: 100)
-    let newer = reading("/b", observedAt: 200)
-    #expect(ClaudeUsageReading.newest([older, newer], now: 500)?.sourceScope == "/b")
-    // A newer reading whose windows have reset never hides an older one that is still current.
-    let expired = reading("/c", observedAt: 300, resetsAt: 400)
-    #expect(ClaudeUsageReading.newest([older, expired], now: 500)?.sourceScope == "/a")
-    #expect(ClaudeUsageReading.newest([expired], now: 500) == nil)
-    #expect(ClaudeUsageReading.newest([ClaudeUsageReading](), now: 500) == nil)
-    // Equal observation times pick the same root whatever the input order.
-    let twin = reading("/a2", observedAt: 200)
-    #expect(ClaudeUsageReading.newest([newer, twin], now: 500)?.sourceScope == "/a2")
-    #expect(ClaudeUsageReading.newest([twin, newer], now: 500)?.sourceScope == "/a2")
-}
-
 @Test func claudeFiveHourBoxFollowsWhetherThePlanHasTheLimit() {
-    func reading(_ scope: String, observedAt: Double, fiveHour: Bool, resetsAt: Double = 1_000) -> ClaudeUsageReading {
-        ClaudeUsageReading(sourceScope: scope, sessionID: sessionA,
-                           fiveHour: fiveHour ? ClaudeUsageWindow(usedPercentage: 10, resetsAt: resetsAt) : nil,
-                           sevenDay: ClaudeUsageWindow(usedPercentage: 29, resetsAt: 9_000), observedAt: observedAt)
+    func reading(fiveHour: Double?, sevenDay: Double?) -> ClaudeUsageReading {
+        ClaudeUsageReading(sourceScope: "/a", sessionID: sessionA,
+                           fiveHour: fiveHour.map { ClaudeUsageWindow(usedPercentage: 10, resetsAt: $0) },
+                           sevenDay: sevenDay.map { ClaudeUsageWindow(usedPercentage: 29, resetsAt: $0) }, observedAt: 100)
     }
     // No reading: the box stays enabled.
-    #expect(ClaudeUsageReading.hasFiveHourLimit([ClaudeUsageReading]()))
+    #expect(ClaudeUsageReading.hasFiveHourLimit(nil))
     // A plan without the limit reports seven_day alone, as recorded live (#490).
-    let weeklyPlan = reading("/a", observedAt: 100, fiveHour: false)
-    #expect(!ClaudeUsageReading.hasFiveHourLimit([weeklyPlan]))
+    let weeklyPlan = reading(fiveHour: nil, sevenDay: 9_000)
+    #expect(!ClaudeUsageReading.hasFiveHourLimit(weeklyPlan))
     // A five-hour window that was reported but has since expired still counts as the limit.
-    #expect(ClaudeUsageReading.hasFiveHourLimit([reading("/a", observedAt: 100, fiveHour: true, resetsAt: 50)]))
-    // Only a five-hour window, with no seven-day one, says nothing against the limit.
-    #expect(ClaudeUsageReading.hasFiveHourLimit([ClaudeUsageReading(sourceScope: "/a", sessionID: sessionA,
-                                                                    fiveHour: nil, sevenDay: nil, observedAt: 100)]))
-    // The newest reading across roots decides; a later reading with the window restores it.
-    let laterWithWindow = reading("/b", observedAt: 200, fiveHour: true)
-    #expect(ClaudeUsageReading.hasFiveHourLimit([weeklyPlan, laterWithWindow]))
-    #expect(!ClaudeUsageReading.hasFiveHourLimit([laterWithWindow, reading("/c", observedAt: 300, fiveHour: false)]))
-    // Equal observation times go to the smallest root path, whatever the input order.
-    let twinA = reading("/a", observedAt: 200, fiveHour: false)
-    #expect(!ClaudeUsageReading.hasFiveHourLimit([laterWithWindow, twinA]))
-    #expect(!ClaudeUsageReading.hasFiveHourLimit([twinA, laterWithWindow]))
+    #expect(ClaudeUsageReading.hasFiveHourLimit(reading(fiveHour: 50, sevenDay: 9_000)))
+    // A missing seven-day window says nothing against the limit.
+    #expect(ClaudeUsageReading.hasFiveHourLimit(reading(fiveHour: nil, sevenDay: nil)))
     // The strip then drops Claude's inner ring and keeps the saved choice.
     let rings = UsageStripReadouts.make(codex: nil, claude: weeklyPlan,
                                         claudeWindows: UsageWindows.both.shown(fiveHourAvailable: false))

@@ -73,6 +73,12 @@ private final class Mac {
         return await Uninstaller(
             folders: UninstallFolders(home: home, support: support, codex: codex, listedClaude: listed),
             turnOffLaunchAtLogin: { log("login"); return self.loginLine },
+            signOutUsageAccounts: { [support] in
+                // Each sign-in is kept in the support folder, so it must still be there.
+                let there = FileManager.default.fileExists(atPath: support.path)
+                steps.withLock { $0.append(there ? "usage" : "usage too late") }
+                return true
+            },
             removeKeychainItem: { steps.withLock { $0.append("keychain") }; return keychainWorks },
             resetPermissions: { steps.withLock { $0.append("permissions") } },
             trashApp: { log("trash"); try? self.duringTrash(); return self.trashWorks },
@@ -92,7 +98,7 @@ private final class Mac {
     defer { mac.remove() }
     #expect(await mac.uninstall() == .finished(leftovers: []))
     #expect(!mac.exists(mac.support))
-    #expect(mac.steps.withLock { $0 } == ["begin", "login", "keychain", "permissions", "trash"])
+    #expect(mac.steps.withLock { $0 } == ["begin", "login", "usage", "keychain", "permissions", "trash"])
 }
 
 @MainActor

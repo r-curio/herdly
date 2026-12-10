@@ -1,78 +1,7 @@
 import Foundation
 import Testing
+@testable import HerdlyApp
 @testable import HerdlyCore
-
-private func tokenCount(primary: String, secondary: String = "null", timestamp: String = "2026-09-14T03:06:53.274Z",
-                        limit: String = "\"limit_id\":\"codex\",\"limit_name\":null") -> String {
-    "{\"timestamp\":\"\(timestamp)\",\"ordinal\":19,\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"total_tokens\":38652}},"
-        + "\"rate_limits\":{\(limit),\"primary\":\(primary),\"secondary\":\(secondary),"
-        + "\"credits\":{\"has_credits\":false,\"unlimited\":false,\"balance\":\"0\"},\"plan_type\":\"pro\",\"rate_limit_reached_type\":null}}}"
-}
-
-private func window(_ used: Double, minutes: Int, resets: Int) -> String {
-    "{\"used_percent\":\(used),\"window_minutes\":\(minutes),\"resets_at\":\(resets)}"
-}
-
-@Test func usageReadingParsesTheCurrentShapeWithTheWeeklyWindowOnly() {
-    let text = tokenCount(primary: window(7.0, minutes: 10080, resets: 1789831495)) + "\n"
-    #expect(CodexUsageReader.parse(Data(text.utf8))
-            == CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 7, resetsAt: 1789831495, observedAt: "2026-09-14T03:06:53.274Z"),
-                                 fiveHour: nil))
-}
-
-@Test func usageReadingCarriesBothWindowsFromOneEventWhereverTheySit() {
-    let text = tokenCount(primary: window(42.5, minutes: 300, resets: 1789800000),
-                          secondary: window(63.2, minutes: 10080, resets: 1789831495)) + "\n"
-    let reading = CodexUsageReader.parse(Data(text.utf8))
-    #expect(reading?.weekly == CodexUsageWindow(usedPercent: 63.2, resetsAt: 1789831495, observedAt: "2026-09-14T03:06:53.274Z"))
-    #expect(reading?.fiveHour == CodexUsageWindow(usedPercent: 42.5, resetsAt: 1789800000, observedAt: "2026-09-14T03:06:53.274Z"))
-    #expect(reading?.weekly?.percentText == "63%")
-    #expect(reading?.fiveHour?.percentText == "43%")
-    // The same two windows the other way round read the same.
-    let swapped = tokenCount(primary: window(63.2, minutes: 10080, resets: 1789831495),
-                             secondary: window(42.5, minutes: 300, resets: 1789800000)) + "\n"
-    #expect(CodexUsageReader.parse(Data(swapped.utf8)) == reading)
-}
-
-@Test func fiveHourWindowAloneIsNotAReadingAndTheWalkContinuesToTheWeeklyBeforeIt() {
-    // As before this ticket, a line without a weekly window is skipped rather than ending the walk.
-    #expect(CodexUsageReader.parse(Data(tokenCount(primary: window(42.5, minutes: 300, resets: 1789800000)).utf8)) == nil)
-    let lines = [tokenCount(primary: window(20, minutes: 300, resets: 1789800000), secondary: window(7, minutes: 10080, resets: 1789831495)),
-                 tokenCount(primary: window(42.5, minutes: 300, resets: 1789800000))]
-    #expect(CodexUsageReader.parse(Data(lines.joined(separator: "\n").utf8))
-            == CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 7, resetsAt: 1789831495, observedAt: "2026-09-14T03:06:53.274Z"),
-                                 fiveHour: CodexUsageWindow(usedPercent: 20, resetsAt: 1789800000, observedAt: "2026-09-14T03:06:53.274Z")))
-    // A window of some other length is not a reading at all.
-    #expect(CodexUsageReader.parse(Data(tokenCount(primary: window(1, minutes: 60, resets: 1789800000)).utf8)) == nil)
-}
-
-@Test func anotherLimitsWindowsAreNotThePlansAndAreSkipped() {
-    // Rollouts on the inspected machine mix the plan's "codex" limit with a per-model limit that
-    // reports both windows at 0%; taking it would invent a five-hour readout and zero the weekly one.
-    let spark = "\"limit_id\":\"codex_bengalfox\",\"limit_name\":\"GPT-5.3-Codex-Spark\""
-    let lines = [tokenCount(primary: window(10, minutes: 10080, resets: 1789831495)),
-                 tokenCount(primary: window(0, minutes: 300, resets: 1789394539), secondary: window(0, minutes: 10080, resets: 1789981339),
-                            timestamp: "2026-09-14T09:03:00.000Z", limit: spark)]
-    let reading = CodexUsageReader.parse(Data(lines.joined(separator: "\n").utf8))
-    #expect(reading?.weekly?.usedPercent == 10)
-    #expect(reading?.fiveHour == nil)
-    #expect(CodexUsageReader.parse(Data(lines[1].utf8)) == nil)
-    // A line that names no limit at all is still read, as older rollouts may not carry the id.
-    let unnamed = tokenCount(primary: window(4, minutes: 10080, resets: 1789831495), limit: "\"limit_name\":null")
-    #expect(CodexUsageReader.parse(Data(unnamed.utf8))?.weekly?.usedPercent == 4)
-}
-
-@Test func usageReadingTakesTheLastReadableLineAndSkipsTheRest() {
-    let lines = ["{\"type\":\"session_meta\",\"payload\":{\"id\":\"x\"}}",
-                 tokenCount(primary: window(5, minutes: 10080, resets: 1789831495)),
-                 "not json",
-                 "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":null}}",
-                 tokenCount(primary: window(9, minutes: 10080, resets: 1789831495)),
-                 "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":\"12\",\"window_minutes\":10080}}}}",
-                 "{\"timestamp\":\"2026-09-14T03:07:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_co"]
-    #expect(CodexUsageReader.parse(Data(lines.joined(separator: "\n").utf8))?.weekly?.usedPercent == 9)
-    #expect(CodexUsageReader.parse(Data()) == nil)
-}
 
 @Test func usageWindowIsCurrentOnlyUntilItResetsAndItsPercentIsClamped() {
     let limit = CodexUsageWindow(usedPercent: 140, resetsAt: 1000)
@@ -93,42 +22,111 @@ private func window(_ used: Double, minutes: Int, resets: Int) -> String {
     #expect(CodexUsageReading(weekly: nil, fiveHour: nil).current(now: 0) == nil)
 }
 
-@Test func usageReadingComesFromTheNewestRolloutThatCarriesOne() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+private func line(_ object: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: object) }
+
+private func accountReply(user: String? = "user-1", type: String = "chatgpt", workspace: String? = nil) -> Data {
+    var account: [String: Any] = ["type": type]
+    if type == "chatgpt" { account["email"] = "sam@example.com"; account["planType"] = "plus" }
+    if let workspace { account["workspaceName"] = workspace }
+    var result: [String: Any] = ["account": account, "requiresOpenaiAuth": true]
+    if let user { result["userId"] = user }
+    return line(["id": 1, "result": result])
+}
+
+private func window(_ used: Double, _ minutes: Int, resets: Double = 2_000) -> [String: Any] {
+    ["usedPercent": used, "windowDurationMins": minutes, "resetsAt": resets]
+}
+
+private func limitsReply(account: String? = "ws-1", limits: [String: Any]) -> Data {
+    var result = limits
+    if let account { result["accountId"] = account }
+    return line(["id": 2, "result": result])
+}
+
+private func read(_ lines: Data...) -> UsageFolderRead<CodexUsageReading> {
+    var replies = CodexAccountUsage.Replies()
+    lines.forEach { replies.add(line: $0) }
+    return replies.read()
+}
+
+private var plan: [String: Any] { ["rateLimits": ["limitId": "codex", "primary": window(40, 300), "secondary": window(72, 10080)]] }
+private let planReading = CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 72, resetsAt: 2_000),
+                                            fiveHour: CodexUsageWindow(usedPercent: 40, resetsAt: 2_000))
+
+@Test func codexRepliesGiveTheAccountAndItsWindowsInAnyOrder() {
+    let account = UsageAccount(id: "user-1/ws-1", name: "sam@example.com", email: "sam@example.com")
+    #expect(read(accountReply(), limitsReply(limits: plan)) == .reading(account, planReading))
+    let notice = line(["method": "account/updated", "params": ["planType": "plus"]])
+    #expect(read(notice, limitsReply(limits: plan), Data("log line".utf8), accountReply()) == .reading(account, planReading))
+    // The same person in a workspace is another account.
+    #expect(read(accountReply(workspace: "Acme"), limitsReply(account: "ws-2", limits: plan)).account
+        == UsageAccount(id: "user-1/ws-2", name: "sam@example.com · Acme", email: "sam@example.com"))
+}
+
+@Test func codexReadsThePlansLimitNeverAModels() {
+    let model: [String: Any] = ["limitId": "codex_model", "primary": window(1, 300), "secondary": window(2, 10080)]
+    let byID: [String: Any] = ["rateLimits": model, "rateLimitsByLimitId": ["codex_model": model, "codex": plan["rateLimits"]!]]
+    #expect(read(accountReply(), limitsReply(limits: byID)).reading == planReading)
+    #expect(read(accountReply(), limitsReply(limits: ["rateLimits": model])).problem == CodexAccountUsage.limitsUnavailable)
+    // A weekly-only plan reports the week as primary; a window of another length is neither.
+    let weekly: [String: Any] = ["rateLimits": ["primary": window(7, 10080), "secondary": window(9, 60)]]
+    #expect(read(accountReply(), limitsReply(limits: weekly)).reading
+        == CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 7, resetsAt: 2_000), fiveHour: nil))
+}
+
+@Test func codexLimitsWithoutAConfirmedAccountAreNeverAReading() {
+    #expect(read(accountReply(user: nil), limitsReply(limits: plan)) == .failed(CodexAccountUsage.unconfirmed))
+    #expect(read(accountReply(), limitsReply(account: nil, limits: plan)) == .failed(CodexAccountUsage.unconfirmed))
+    #expect(read(limitsReply(limits: plan)) == .failed(CodexAccountUsage.noAnswer))
+    #expect(read(accountReply(type: "apiKey"), limitsReply(limits: plan)) == .failed(CodexAccountUsage.noLimits))
+    // The two replies a signed-out Codex 0.171.0-alpha.13.2 gave.
+    #expect(read(line(["id": 1, "result": ["account": NSNull(), "userId": NSNull(), "requiresOpenaiAuth": true]]),
+                 line(["id": 2, "error": ["code": -32600, "message": "codex account authentication required to read rate limits"]]))
+        == .failed(.signedOut))
+}
+
+/// A stand-in `codex` that records how it was started.
+private func fakeCodex(_ script: String, _ body: (URL, URL) throws -> Void) throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("codex-usage-\(UUID().uuidString)")
+    let home = root.appendingPathComponent("home")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
-    let sessions = CodexUsageReader.defaultRoot(codexHome: root)
-    #expect(sessions.lastPathComponent == "sessions")
-    #expect(CodexUsageReader.latest(root: sessions) == nil)
+    let executable = root.appendingPathComponent("codex")
+    try Data("#!/bin/sh\n\(script)\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+    try body(executable, home)
+}
 
-    func write(_ day: String, _ name: String, _ text: String, modified: Date) throws -> URL {
-        let directory = sessions.appendingPathComponent(day, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = directory.appendingPathComponent(name)
-        try Data(text.utf8).write(to: url)
-        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
-        return url
+@Test func codexClientAsksInTheFolderAndLetsCodexExitByItself() throws {
+    let replies = [accountReply(), limitsReply(limits: plan)].map { String(decoding: $0, as: UTF8.self) }
+    let script = """
+    echo "$@" > "$CODEX_HOME/arguments"
+    for n in 1 2 3 4; do read -r request; done
+    echo '\(replies[0])'; echo '\(replies[1])'
+    cat > /dev/null
+    touch "$CODEX_HOME/closed"
+    """
+    try fakeCodex(script) { executable, home in
+        // A folder Codex never used is not touched.
+        #expect(CodexAccountUsageClient.run(folder: home.path, executable: executable) == .failed(.signedOut))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: home.path).isEmpty)
+        try Data().write(to: home.appendingPathComponent("config.toml"))
+        #expect(CodexAccountUsageClient.run(folder: home.path, executable: executable).reading == planReading)
+        #expect(try String(contentsOf: home.appendingPathComponent("arguments"), encoding: .utf8)
+            == "app-server -c features.plugins=false\n")
+        #expect(FileManager.default.fileExists(atPath: home.appendingPathComponent("closed").path))
+        #expect(CodexAccountUsageClient.run(folder: home.path, executable: nil) == .failed(CodexAccountUsage.notInstalled))
     }
-    let base = Date(timeIntervalSince1970: 1_789_000_000)
-    _ = try write("2026/09/11", "rollout-a.jsonl", tokenCount(primary: window(3, minutes: 10080, resets: 1789831495)) + "\n", modified: base)
-    _ = try write("2026/09/13", "rollout-b.jsonl", tokenCount(primary: window(20, minutes: 300, resets: 1789800000),
-                                                              secondary: window(7, minutes: 10080, resets: 1789831495)) + "\n",
-                  modified: base.addingTimeInterval(60))
-    // The newest file is a session that has not reported usage yet; the reading falls through to the one before it.
-    _ = try write("2026/09/14", "rollout-c.jsonl", "{\"type\":\"session_meta\",\"payload\":{}}\n", modified: base.addingTimeInterval(120))
-    let latest = CodexUsageReader.latest(root: sessions)
-    #expect(latest?.weekly?.usedPercent == 7)
-    #expect(latest?.fiveHour?.usedPercent == 20)
+}
 
-    // A long rollout is read from its tail only, and the cut first line does not break the read.
-    let padding = String(repeating: "{\"type\":\"response_item\",\"payload\":{\"text\":\"" + String(repeating: "x", count: 1000) + "\"}}\n", count: 700)
-    let long = padding + tokenCount(primary: window(11, minutes: 10080, resets: 1789831495)) + "\n"
-    let longURL = try write("2026/09/14", "rollout-d.jsonl", long, modified: base.addingTimeInterval(180))
-    #expect(long.utf8.count > CodexUsageReader.tailBytes)
-    #expect(CodexUsageReader.latest(root: sessions) == CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 11, resetsAt: 1789831495, observedAt: "2026-09-14T03:06:53.274Z"), fiveHour: nil))
-
-    // A symlink in place of the newest rollout is never followed.
-    let link = sessions.appendingPathComponent("2026/09/14/rollout-e.jsonl")
-    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: longURL)
-    try FileManager.default.setAttributes([.modificationDate: base.addingTimeInterval(240)], ofItemAtPath: link.path)
-    #expect(CodexUsageReader.tail(link) == nil)
+@Test func codexClientGivesUpOnACodexThatExitsOrNeverAnswers() throws {
+    for script in ["exit 1", "exec sleep 30"] {
+        try fakeCodex(script) { executable, home in
+            try Data().write(to: home.appendingPathComponent("auth.json"))
+            let started = Date()
+            #expect(CodexAccountUsageClient.run(folder: home.path, executable: executable, timeout: 0.5)
+                == .failed(CodexAccountUsage.noAnswer))
+            #expect(Date().timeIntervalSince(started) < 20)
+        }
+    }
 }

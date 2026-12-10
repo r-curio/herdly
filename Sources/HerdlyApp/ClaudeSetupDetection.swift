@@ -47,12 +47,18 @@ enum ClaudeSetupDetection {
     }
 
     static func capabilities() -> ClaudeCapabilities {
-        let executable = executable(named: "claude")
-        let version = executable.flatMap(version(of:))
-        let installed = executable != nil
+        let executable = claudeExecutable()
+        // Claude Desktop's own copy is enough to set up hooks for its Code tab. It gets no path here: it isn't
+        // the user's to update or to start in a terminal.
+        let program = executable ?? ClaudeDesktopCLI.executable()
+        let version = program.flatMap(version(of:))
+        let installed = program != nil
         return ClaudeCapabilities(installed: installed, supported: installed && atLeast(version, ClaudeSetupRequirements.minimumCLIVersion),
                                   version: version, executablePath: executable?.path)
     }
+
+    /// The Claude Code the user installed.
+    static func claudeExecutable() -> URL? { executable(named: "claude") }
 
     static func defaultRoot() -> URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude", isDirectory: true)

@@ -1,13 +1,15 @@
+import CryptoKit
 import Foundation
 
-/// Claude usage read with the user's own Claude Code login, for people who use Claude Code only in
-/// Claude Desktop, where no status line runs to report it (`docs/claude-usage.md`). Off unless the
-/// user turns it on in Settings › General › Usage.
+/// Claude usage read with the user's own Claude Code login: the strip's only source, because a login
+/// says which account its limits belong to and a status line does not (`docs/claude-usage.md`). Off
+/// unless the user turns Claude Code on in Settings › General › Usage.
 ///
 /// The endpoint is the one Claude's own usage page uses. It is not documented by Anthropic and may
 /// change or stop answering; every doubt reads unavailable, never an estimate. Herdly only reads the
-/// access token Claude Code saved and never refreshes it: refreshing would rotate the login Claude
-/// Code itself depends on. An expired token waits for Claude Code to refresh it.
+/// access token Claude Code saved and never refreshes it itself: refreshing would rotate the login
+/// Claude Code depends on. The user's own expired login waits for them to use Claude; for a sign-in made
+/// from Settings, which nothing else uses, Herdly has Claude Code renew it (`ClaudeSignIn.renewArguments`).
 ///
 /// Herdly reads the login through `/usr/bin/security`, the tool Claude Code saves it with. Claude Code
 /// rewrites the Keychain item whenever it refreshes its token, and the rewritten item trusts only that
@@ -15,25 +17,33 @@ import Foundation
 /// "Always Allow". The token is kept in memory until it expires or Claude refuses it, and a refused
 /// read stops reading until the user asks again: background polls never repeat a Keychain prompt.
 public enum ClaudeAccountUsage {
-    /// The Keychain generic-password service under which Claude Code saves its login on macOS.
+    /// The Keychain generic-password service under which Claude Code saves the default folder's login on
+    /// macOS. Any other folder (`CLAUDE_CONFIG_DIR`) adds the start of its path's SHA-256.
     public static let keychainService = "Claude Code-credentials"
+
+    /// The service for one Claude folder, as Claude Code 2.1.333 names it: no suffix for the default
+    /// folder, else "-" and the first 8 hex digits of the SHA-256 of the path, normalized to NFC.
+    public static func keychainService(folder: String, defaultFolder: String) -> String {
+        guard folder != defaultFolder else { return keychainService }
+        let digest = SHA256.hash(data: Data(folder.precomposedStringWithCanonicalMapping.utf8))
+        return keychainService + "-" + digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+    }
     /// Claude Code saves its login with this tool, so the item always trusts it (see the type comment).
     public static let securityTool = "/usr/bin/security"
-    public static let securityArguments = ["find-generic-password", "-s", keychainService, "-w"]
+    public static func securityArguments(service: String) -> [String] { ["find-generic-password", "-s", service, "-w"] }
     /// `security` exits with this when no item matches (`errSecItemNotFound`).
     public static let securityItemNotFound: Int32 = 44
     /// Seconds a read may take. Long enough for the user to answer a Keychain prompt if `security` shows
     /// one; a read still running then is stopped and counts as refused.
     public static let readTimeout: Double = 120
     public static let endpoint = URL(string: "https://api.anthropic.com/api/oauth/usage")!
+    /// Names the account and organization a token belongs to.
+    public static let profileEndpoint = URL(string: "https://api.anthropic.com/api/oauth/profile")!
     public static let betaHeader = "oauth-2025-04-20"
     /// The reading's root scope; it never matches a Claude folder's path.
     public static let sourceScope = "claude-account"
     /// Account readings come from no session; this stands in for one so `current(now:)` accepts them.
     public static let sessionID = "claude-account"
-    /// Seconds between requests while the reading succeeds, and after a failure.
-    public static let pollInterval: Double = 300
-    public static let retryInterval: Double = 600
     public static let maximumCredentialBytes = 64 * 1024
     public static let maximumResponseBytes = 64 * 1024
 
@@ -101,6 +111,24 @@ public enum ClaudeAccountUsage {
         return access.isUsable(now: now) ? .token(access) : .expired
     }
 
+    static func accountID(person: UUID, organization: UUID) -> String {
+        "\(person.uuidString)/\(organization.uuidString)".lowercased()
+    }
+
+    /// The account in a 200 profile response. Limits belong to a person within an organization, so the ID
+    /// joins `account.uuid` and `organization.uuid`; a reply without both can't be matched and reads nil.
+    public static func account(_ data: Data) -> UsageAccount? {
+        guard data.count <= maximumResponseBytes,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let account = object["account"] as? [String: Any],
+              let organization = object["organization"] as? [String: Any],
+              let person = (account["uuid"] as? String).flatMap(UUID.init(uuidString:)),
+              let group = (organization["uuid"] as? String).flatMap(UUID.init(uuidString:)) else { return nil }
+        let email = UsageAccountText.clean(account["email"])
+        return UsageAccount(id: accountID(person: person, organization: group),
+                            name: UsageAccountText.clean(organization["name"]) ?? email ?? "Claude account", email: email)
+    }
+
     /// The reading in a 200 response: `five_hour` and `seven_day`, each `utilization` (0–100) and an
     /// ISO 8601 `resets_at`. A missing, null or malformed window is left out; a body with neither
     /// window, or not an object, reads nil.
@@ -133,53 +161,28 @@ public enum ClaudeAccountUsage {
         return plain.date(from: text)?.timeIntervalSince1970
     }
 
-    /// What a request's outcome means for the Settings line. A 401 or 403 means the saved login no
-    /// longer works; Herdly asks the user to sign in to Claude again rather than repairing it.
-    public static func status(httpStatus: Int, reading: ClaudeUsageReading?) -> Status {
+    /// Why a reply that isn't a readable 200 gave nothing. A 401 or 403 means the saved login no longer
+    /// works; Herdly never repairs the user's own.
+    public static func problem(httpStatus: Int) -> UsageProblem {
         switch httpStatus {
-        case 200: reading.map(Status.ready) ?? .unavailable("Claude's usage reply wasn't readable.")
-        case 401, 403: .unavailable("Claude didn't accept your login. Open Claude to sign in again.")
-        case 429: .unavailable("Claude is limiting usage requests. Herdly will try again later.")
-        default: .unavailable("Claude's usage service answered \(httpStatus).")
+        case 200: .other("Claude's usage reply wasn't readable.")
+        case 401, 403: .expired
+        case 429: .other("Claude is limiting usage requests. Herdly will try again later.")
+        default: .other("Claude's usage service answered \(httpStatus).")
         }
     }
 
-    public enum Status: Equatable, Sendable {
-        case off
-        case checking
-        case ready(ClaudeUsageReading)
-        case unavailable(String)
-        /// The Keychain read was refused. Reading stops until the user asks to try again, so no
-        /// background poll ever repeats a Keychain prompt.
-        case refused
-
-        /// Seconds until the next poll, or nil when polling stops until the user asks again.
-        public var nextPoll: Double? {
-            switch self {
-            case .off, .refused: nil
-            case .ready: ClaudeAccountUsage.pollInterval
-            case .checking, .unavailable: ClaudeAccountUsage.retryInterval
-            }
-        }
-
-        public var reading: ClaudeUsageReading? {
-            if case let .ready(reading) = self { reading } else { nil }
-        }
-
-        /// The line under the switch; nil while off.
-        public var detail: String? {
-            switch self {
-            case .off: nil
-            case .checking: "Reading usage…"
-            case .ready: "Reading usage from your Claude login."
-            case let .unavailable(message): message
-            case .refused: ClaudeAccountUsage.keychainDenied
-            }
-        }
-    }
-
-    public static let noLogin = "No Claude Code login found. Sign in to Claude Code first."
     public static let keychainDenied = "Herdly wasn't allowed to read your Claude Code login. Try again to allow it."
-    public static let expiredLogin = "Your Claude Code login has expired. Use Claude once and Herdly will read it again."
-    public static let malformedLogin = "Herdly couldn't read your Claude Code login."
+    public static let malformedLogin = UsageProblem.other("Herdly couldn't read your Claude Code login.")
+    public static let unreachable = UsageProblem.other("Claude's usage service couldn't be reached.")
+}
+
+/// Account names come from a service and go into a menu: one line, bounded, never empty.
+enum UsageAccountText {
+    static func clean(_ value: Any?) -> String? {
+        guard let value = value as? String else { return nil }
+        let line = value.components(separatedBy: .controlCharacters).joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return line.isEmpty ? nil : String(line.prefix(80))
+    }
 }
