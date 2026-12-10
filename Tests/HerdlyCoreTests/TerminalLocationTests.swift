@@ -374,6 +374,222 @@ func aChosenFileIsAskedWhatItIsOnceAndThenUsedWithoutRunning(host: TerminalHost,
     for host in [TerminalHost.ghostty, .iTerm2, .terminalApp] { #expect(row(host, .missing).button == nil) }
 }
 
+// MARK: - Onboarding: a pick waits for Connect
+
+/// The onboarding window over the lab's locator. `log` holds everything that would touch the Mac; a pick and
+/// its check are not in it.
+@MainActor
+private final class OnboardingLab {
+    let lab: LocatorLab
+    let locator: TerminalLocator
+    let model: OnboardingModel
+    final class Record {
+        var log: [String] = []
+        var pick: URL?
+        var on: Set<TerminalHost> = []
+        var denies: Set<TerminalHost> = []
+        /// Runs while a switch's macOS prompt would be open.
+        var duringPrompt: () -> Void = {}
+    }
+    let record = Record()
+
+    init(_ lab: LocatorLab, found: Set<TerminalHost> = []) {
+        self.lab = lab
+        let locator = lab.locator(), record = record
+        self.locator = locator
+        model = OnboardingModel(found: found, actions: OnboardingActions(
+            answer: { record.log.append("answer") },
+            switchedOn: { record.on },
+            isRunning: { _ in true },
+            pickTerminal: { _ in record.pick },
+            checkChoice: { locator.check($0, path: $1.path) },
+            saveChoice: { host, choice in
+                let saved = locator.save(host, choice)
+                record.log.append("save \(host.rawValue) \(saved)")
+                return saved
+            },
+            setTerminal: { host, on in
+                record.log.append("\(host.rawValue) \(on ? "on" : "off")")
+                record.duringPrompt()
+                if record.denies.contains(host) { return .denied }
+                if on { record.on.insert(host) } else { record.on.remove(host) }
+                return .applied
+            }))
+        for agent in OnboardingFlow.agentOrder {
+            model.detected(agent, OnboardingAgent(installed: false, row: AgentSettingsRow(badge: .off, hooksInstalled: false,
+                                                                                         setupCanRun: false, lines: [])))
+        }
+        model.primary()
+        model.primary()
+    }
+
+    func turn(_ host: TerminalHost, on: Bool) { model.binding(host).wrappedValue = on }
+
+    func choose(_ host: TerminalHost, _ path: String?) async {
+        record.pick = path.map { URL(fileURLWithPath: $0) }
+        await model.choose(host)?.value
+    }
+}
+
+@MainActor @Test func onboardingOffersThePickerOnlyWhereAChoiceHasAUse() async throws {
+    let lab = try LocatorLab()
+    defer { lab.remove() }
+    let onboarding = OnboardingLab(lab)
+    #expect(onboarding.model.flow.step == .terminals)
+    for host in TerminalHost.allCases {
+        #expect(onboarding.model.flow.status(host) == "Not found")
+        onboarding.turn(host, on: true)
+        // One wording for Settings and onboarding.
+        #expect(onboarding.model.flow.problem(host)?.message == host.notFoundLine)
+        let offered = onboarding.model.choose(host)
+        #expect((offered != nil) == (host.choiceKind != nil))
+        await offered?.value
+    }
+    #expect(onboarding.model.flow.problem(.herdrApp)?.message == "Herdly can't find the Herdr app.")
+}
+
+@MainActor @Test func anOnboardingPickShowsItsFolderAndIsSavedByConnectBeforeItsSwitch() async throws {
+    let lab = try LocatorLab()
+    defer { lab.remove() }
+    let onboarding = OnboardingLab(lab, found: [.ghostty])
+    let model = onboarding.model
+    onboarding.turn(.tmux, on: true)
+    await onboarding.choose(.tmux, nil)
+    #expect(model.flow.problem(.tmux) == .notFound(.tmux))
+    await onboarding.choose(.tmux, try lab.file("bad/tmux", mode: 0o777))
+    #expect(model.flow.problem(.tmux)?.message == "That isn't tmux.")
+    await onboarding.choose(.tmux, nil)
+    #expect(model.flow.problem(.tmux)?.message == "That isn't tmux.")
+    let file = try lab.file("good/tmux")
+    await onboarding.choose(.tmux, file)
+    #expect(model.flow.problem(.tmux) == nil)
+    #expect(model.flow.status(.tmux) == lab.root.appendingPathComponent("good").path)
+    // Asked what it is once, at the pick; nothing is stored, switched or answered yet.
+    #expect(lab.versionRuns == [file])
+    #expect(lab.saved.isEmpty && onboarding.record.log.isEmpty)
+
+    await model.primary()?.value
+    #expect(onboarding.record.log == ["answer", "ghostty on", "save tmux true", "tmux on"])
+    #expect(lab.locator().executable(.tmux) == file)
+    #expect(lab.versionRuns == [file])
+    #expect(model.flow.step == .ready)
+}
+
+@MainActor @Test func aPickFollowedBySetUpLaterOrCloseWritesNothing() async throws {
+    let lab = try LocatorLab()
+    defer { lab.remove() }
+    let file = try lab.file("bin/tmux")
+    let later = OnboardingLab(lab)
+    later.model.close = { later.model.didClose() }
+    later.turn(.tmux, on: true)
+    await later.choose(.tmux, file)
+    #expect(later.model.flow.picks[.tmux] != nil)
+    later.model.secondary()
+    later.model.secondary()
+    #expect(later.model.flow.secondaryTitle == "Set Up Later")
+    later.model.secondary()
+    #expect(later.record.log == ["answer"] && lab.saved.isEmpty)
+
+    let closed = OnboardingLab(lab)
+    closed.turn(.tmux, on: true)
+    await closed.choose(.tmux, file)
+    closed.model.didClose()
+    #expect(closed.record.log == ["answer"] && lab.saved.isEmpty)
+    #expect(lab.locator().location(.tmux) == .missing)
+}
+
+@MainActor @Test func closingDuringAnEarlierTerminalsPromptSavesNoPick() async throws {
+    let lab = try LocatorLab()
+    defer { lab.remove() }
+    let onboarding = OnboardingLab(lab, found: [.ghostty])
+    onboarding.turn(.tmux, on: true)
+    await onboarding.choose(.tmux, try lab.file("bin/tmux"))
+    onboarding.record.duringPrompt = { [model = onboarding.model] in model.didClose() }
+    await onboarding.model.primary()?.value
+    #expect(onboarding.record.log == ["answer", "ghostty on", "answer"] && lab.saved.isEmpty)
+}
+
+@MainActor @Test func closingWhileAPickIsCheckedDropsIt() async throws {
+    let lab = try LocatorLab()
+    defer { lab.remove() }
+    let onboarding = OnboardingLab(lab)
+    onboarding.turn(.tmux, on: true)
+    onboarding.record.pick = URL(fileURLWithPath: try lab.file("bin/tmux"))
+    let task = onboarding.model.choose(.tmux)
+    // Connect and Back wait for the check, and a second picker can't open.
+    #expect(!onboarding.model.flow.primaryEnabled && !onboarding.model.flow.secondaryEnabled)
+    #expect(onboarding.model.primary() == nil && onboarding.model.choose(.zellij) == nil)
+    onboarding.model.didClose()
+    await task?.value
+    #expect(onboarding.model.flow.picks.isEmpty && lab.saved.isEmpty && lab.versionRuns.isEmpty)
+}
+
+@MainActor @Test func aPickForATerminalSwitchedOffAgainIsNotSaved() async throws {
+    let lab = try LocatorLab()
+    defer { lab.remove() }
+    let onboarding = OnboardingLab(lab)
+    onboarding.turn(.tmux, on: true)
+    await onboarding.choose(.tmux, try lab.file("bin/tmux"))
+    onboarding.turn(.tmux, on: false)
+    await onboarding.model.primary()?.value
+    #expect(onboarding.record.log == ["answer"] && lab.saved.isEmpty)
+    #expect(onboarding.model.flow.step == .ready)
+}
+
+@MainActor @Test(arguments: [true, false])
+func aPickReplacedOrMovedBeforeConnectGoesBackToCantFind(moved: Bool) async throws {
+    let lab = try LocatorLab()
+    defer { lab.remove() }
+    let onboarding = OnboardingLab(lab, found: [.zellij])
+    let model = onboarding.model
+    onboarding.turn(.tmux, on: true)
+    let file = try lab.file("bin/tmux")
+    await onboarding.choose(.tmux, file)
+    if moved {
+        try FileManager.default.removeItem(atPath: file)
+    } else {
+        try lab.file("bin/tmux", bytes: [0xCF, 0xFA, 0xED, 0xFE, 7])
+    }
+    await model.primary()?.value
+    // The rest is connected; tmux's switch is not applied, the replacement is never run, and the step stays.
+    #expect(onboarding.record.log == ["answer", "save tmux false", "zellij on"])
+    #expect(lab.saved.isEmpty && lab.versionRuns == [file])
+    #expect(model.flow.step == .terminals && model.flow.primaryTitle == "Connect")
+    #expect(model.flow.isOn(.tmux) && model.flow.status(.tmux) == nil)
+    #expect(model.flow.problem(.tmux)?.message == "Herdly can't find tmux.")
+
+    onboarding.record.log = []
+    await onboarding.choose(.tmux, try lab.file("bin/tmux"))
+    await model.primary()?.value
+    #expect(onboarding.record.log == ["answer", "save tmux true", "tmux on"])
+    #expect(model.flow.step == .ready)
+}
+
+@MainActor @Test func aPickForATerminalAlreadySwitchedOnStillNeedsConnect() async throws {
+    let lab = try LocatorLab()
+    defer { lab.remove() }
+    let onboarding = OnboardingLab(lab, found: [.ghostty])
+    let model = onboarding.model
+    onboarding.record.denies = [.ghostty]
+    onboarding.turn(.tmux, on: true)
+    await model.primary()?.value
+    // The denial keeps the step open with tmux on and not found.
+    #expect(model.flow.step == .terminals && model.flow.primaryTitle == "Continue")
+    let file = try lab.file("bin/tmux")
+    await onboarding.choose(.tmux, file)
+    #expect(model.flow.primaryTitle == "Connect" && lab.saved.isEmpty)
+    onboarding.record.log = []
+    try FileManager.default.removeItem(atPath: file)
+    await model.primary()?.value
+    #expect(onboarding.record.log == ["answer", "save tmux false"])
+    #expect(model.flow.step == .terminals && model.flow.problem(.tmux) == .notFound(.tmux))
+    await onboarding.choose(.tmux, try lab.file("bin/tmux"))
+    onboarding.record.log = []
+    await model.primary()?.value
+    #expect(onboarding.record.log == ["answer", "save tmux true"])
+    #expect(model.flow.step == .ready)
+}
+
 // MARK: - Rules and the real probes
 
 @Test func thePermissionRuleAllowsOnlyTheUserRootAndAdministrators() {

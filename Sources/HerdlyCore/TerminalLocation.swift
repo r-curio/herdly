@@ -31,7 +31,7 @@ extension TerminalHost {
     public static let choosable = allCases.filter { $0.choiceKind != nil }
 
     /// The host in a sentence. "the Herdr app" keeps it apart from the herdr multiplexer.
-    var nameInSentence: String { self == .herdrApp ? "the Herdr app" : displayName }
+    public var nameInSentence: String { self == .herdrApp ? "the Herdr app" : displayName }
     public var notFoundLine: String { "Herdly can't find \(nameInSentence)." }
     public var wrongChoiceLine: String { "That isn't \(nameInSentence)." }
 
@@ -87,13 +87,15 @@ public struct TerminalLocationRow: Equatable, Sendable {
         line = rejected ? host.wrongChoiceLine : isMissing ? host.notFoundLine : nil
         button = line == nil ? nil : kind.buttonTitle
         if !isMissing, case .chosen(let path)? = location {
-            folder = Self.shown((path as NSString).deletingLastPathComponent, home: home)
+            folder = Self.folder(of: path, home: home)
         } else {
             folder = nil
         }
     }
 
-    static func shown(_ folder: String, home: String) -> String {
+    /// The folder holding `path`, with the user's home as "~".
+    static func folder(of path: String, home: String) -> String {
+        let folder = (path as NSString).deletingLastPathComponent
         if folder == home { return "~" }
         return folder.hasPrefix(home + "/") ? "~" + folder.dropFirst(home.count) : folder
     }

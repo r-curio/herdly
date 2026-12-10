@@ -20,7 +20,8 @@ final class TerminalLocations: ObservableObject {
     /// Bumped by every pick, so a refresh that began before it applies to nothing.
     private var generation = 0
 
-    init(locator: TerminalLocator = .shared, pick: @escaping @MainActor (TerminalHost) async -> URL? = TerminalPicker.pick) {
+    init(locator: TerminalLocator = .shared,
+         pick: @escaping @MainActor (TerminalHost) async -> URL? = { await TerminalPicker.pick($0, over: NSApp.keyWindow) }) {
         self.locator = locator
         self.pick = pick
     }
@@ -72,21 +73,24 @@ final class TerminalLocations: ObservableObject {
     }
 }
 
-/// The standard macOS picker for a host's app or file.
+/// The standard macOS picker for a host's app or file, as a sheet on `window`.
 enum TerminalPicker {
-    @MainActor static func pick(_ host: TerminalHost) async -> URL? {
+    @MainActor static func pick(_ host: TerminalHost, over window: NSWindow?) async -> URL? {
         guard let kind = host.choiceKind else { return nil }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
+        // A sheet shows its message, not its title.
+        panel.message = "Choose \(host.nameInSentence)"
+        panel.prompt = "Choose"
         switch kind {
         case .app: panel.allowedContentTypes = [.applicationBundle]
         // Command-line tools often sit in hidden folders.
         case .file: panel.showsHiddenFiles = true
         }
         // A sheet or a window, not `runModal`, so the refresh timer and approval cards keep running.
-        let response = if let window = NSApp.keyWindow {
+        let response = if let window {
             await panel.beginSheetModal(for: window)
         } else {
             await panel.begin()
@@ -122,8 +126,21 @@ extension Companion {
         Task { await terminalLocations.choose(host) }
     }
 
+    /// Connect's save of a pick made in onboarding. False when it is no longer what was checked. A host whose
+    /// switch is still off is started by its switch, which Connect moves next.
+    func saveOnboardingChoice(_ host: TerminalHost, _ choice: TerminalChoice) async -> Bool {
+        guard await Task.detached(priority: .userInitiated, operation: { TerminalLocator.shared.save(host, choice) }).value
+        else { return false }
+        if hostSwitches.isOn(host) { terminalLocationChanged(host) }
+        // Settings may be open beside onboarding.
+        if !terminalLocations.locations.isEmpty { await refreshTerminalLocations() }
+        return true
+    }
+
     /// A host was found, lost or chosen while Herdly runs: forget its last scan and look at it afresh.
+    /// While onboarding waits for Connect nothing starts; `releaseOnboardingHold` starts what was held.
     func terminalLocationChanged(_ host: TerminalHost) {
+        guard !onboardingHold else { return }
         let on = hostSwitches.isOn(host)
         switch host {
         case .wezTerm: wezTermSwitchChanged(on)

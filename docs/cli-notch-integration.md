@@ -318,6 +318,7 @@ WezTerm, Rex, the Herdr app, tmux, Zellij and herdr run from their fixed locatio
 - **Files:** exact name, owner, permissions, a Mach-O file rather than a script, and one bounded version call at the pick. Only the exact contents chosen are used afterwards, so an upgraded file has to be chosen again.
 - **Storage:** user defaults, `<host>ChosenLocation`, holding the resolved path and the team or SHA-256.
 - **Rows:** looked at when Settings › Terminals appears, when Herdly becomes active and after a pick. A change resets that host's scan.
+- **Onboarding:** `TerminalLocator.check` checks a pick and `OnboardingFlow` holds it. Connect calls `save`, which checks it again without running it, just before that terminal's switch. Settings does both at once. While onboarding waits, a changed location starts no scan (`terminalLocationChanged`).
 - **No picker:** Ghostty, iTerm2 and Terminal.app, which Herdly reaches through macOS by bundle identifier.
 
 Check on 2026-12-10, with the real `TerminalLocator` in a test process and no fixed locations: a copy of the installed Herdr.app in an unusual folder was accepted (0.15 s for the pick, about 0.08 ms for each later check). It was refused with a changed `Info.plist` and when chosen as WezTerm, and was not found after being moved. A compiled stand-in printing `tmux 3.5a` was accepted from an unusual folder. Nothing was launched and no session was opened, so this is **not** live proof: one real app and one real command-line tool working from unusual folders in the running Herdly are still to be shown.

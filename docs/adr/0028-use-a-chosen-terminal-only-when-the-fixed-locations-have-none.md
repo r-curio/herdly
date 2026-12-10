@@ -38,6 +38,12 @@ These are usually ad-hoc signed, so a signature proves nothing. When the user ch
 
 Running a file to ask what it is does execute a file the user picked. The earlier steps limit that to a binary only the user or an administrator could have put there, and it happens only in answer to the pick. Herdly never runs it to find out again: **later checks compare the contents and run nothing.** An upgraded or replaced file is therefore "can't find" until the user chooses it again. `herdr --version`'s wording has not been checked against a real herdr.
 
+## Onboarding holds the pick until Connect
+
+Onboarding promises that nothing changes before Connect ([First launch](../product.md#first-launch)), so a pick made there is checked at once but kept only in the window. That check includes the one version call above: running the file the user just picked is the user's own act, and it starts no integration and scans nothing.
+
+Connect saves a pick only if its terminal is on, just before that terminal's switch is applied. It first repeats every check except the version call and requires the same path and team or SHA-256. If that fails, nothing is saved, that switch is not applied, the row goes back to "can't find", and onboarding stays on the Terminals step. Set Up Later and closing the window discard every unsaved pick. In Settings a correct pick is saved at once.
+
 ## Permission rule
 
 The owner is the user or root. Nobody else may write: no write bit for others, and none for the group unless it is `wheel` or `admin`, whose members can already become root (Homebrew and `/Applications` use `admin`). A folder with the sticky bit passes, because others cannot replace an entry they don't own.

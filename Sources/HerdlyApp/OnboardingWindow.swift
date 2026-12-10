@@ -15,6 +15,12 @@ struct OnboardingActions {
     var isRunning: @MainActor (TerminalHost) -> Bool = { _ in false }
     /// Runs the agent's setup; returns its failure message, nil when it worked.
     var configure: @MainActor (AgentSource) async -> String? = { _ in nil }
+    /// The picker for a terminal Herdly can't find; nil for Cancel.
+    var pickTerminal: @MainActor (TerminalHost) async -> URL? = { _ in nil }
+    /// Checks a pick and writes nothing; nil when it isn't that terminal.
+    var checkChoice: @MainActor (TerminalHost, URL) async -> TerminalChoice? = { _, _ in nil }
+    /// Checks a pick again and remembers it; false when it has changed. Called by Connect alone.
+    var saveChoice: @MainActor (TerminalHost, TerminalChoice) async -> Bool = { _, _ in true }
     /// Moves a terminal's switch and returns once macOS's prompt, if any, is answered.
     var setTerminal: @MainActor (TerminalHost, Bool) async -> OnboardingTerminalResult = { _, _ in .applied }
     var fullText: @MainActor ([AgentSource]) -> SetupPreview? = { _ in nil }
@@ -63,6 +69,17 @@ final class OnboardingModel: ObservableObject {
 
     func showChanges() { flow.showChanges() }
 
+    /// Choose App… or Choose File…. A good pick is only held here until Connect; closing drops it.
+    @discardableResult
+    func choose(_ host: TerminalHost) -> Task<Void, Never>? {
+        guard !closed, flow.beginChoosing(host) else { return nil }
+        return Task {
+            guard let url = await actions.pickTerminal(host), !closed else { return flow.chose(host, .cancelled) }
+            let choice = await actions.checkChoice(host, url)
+            flow.chose(host, closed ? .cancelled : choice.map { .right($0) } ?? .wrong)
+        }
+    }
+
     /// The step's blue button. Returns Connect's task, which ends once every result has landed.
     @discardableResult
     func primary() -> Task<Void, Never>? {
@@ -97,6 +114,9 @@ final class OnboardingModel: ObservableObject {
                 case .configure(let agent):
                     let failure = await actions.configure(agent)
                     flow.configured(agent, failure: failure)
+                case let .saveChoice(host, choice):
+                    let saved = await actions.saveChoice(host, choice)
+                    flow.choiceSaved(host, saved)
                 case let .setTerminal(host, on):
                     let result = await actions.setTerminal(host, on)
                     flow.terminalSet(host, on: on, result)
@@ -347,10 +367,14 @@ private struct OnboardingSwitchRow<Icon: View>: View {
         HStack(spacing: 12) {
             icon
             Text(name).font(.system(size: 13)).foregroundStyle(dimmed ? .secondary : .primary)
+                .fixedSize()
                 .accessibilityHidden(true)
             Spacer(minLength: 0)
             if let status {
-                Text(status).font(.system(size: 12)).foregroundStyle(.secondary).accessibilityHidden(true)
+                // A chosen terminal's folder can be long.
+                Text(status).font(.system(size: 12)).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle).help(status)
+                    .accessibilityHidden(true)
             }
             Toggle(name, isOn: isOn)
                 .labelsHidden().toggleStyle(.switch).controlSize(.mini)
@@ -564,8 +588,12 @@ private struct OnboardingTerminalLists: View {
                 .buttonStyle(OnboardingFixButtonStyle())
                 .accessibilityLabel("Open Settings for \(host.displayName)")
                 .accessibilityHint("Opens Privacy & Security, Automation")
-        case .notFound:
-            EmptyView()
+        case .notFound(let host), .wrongChoice(let host):
+            if let kind = host.choiceKind {
+                ChooseTerminalButton(host: host, title: kind.buttonTitle) { model.choose(host) }
+                    .buttonStyle(OnboardingFixButtonStyle())
+                    .disabled(model.flow.connecting || model.flow.choosing)
+            }
         }
     }
 }

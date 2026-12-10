@@ -7,7 +7,7 @@ import Security
 
 /// Where Herdly runs WezTerm, Rex, the Herdr app, tmux, Zellij and herdr from: their fixed locations, or
 /// else the app or file the user chose, checked again before every use (ADR 0028). Never `PATH`. A choice
-/// that fails any check is not found, and nothing runs. Only `choose` ever runs a file to ask what it is.
+/// that fails any check is not found, and nothing runs. Only `check`, for a pick, runs a file to ask what it is.
 /// Blocking: call off the main actor. Rules are HerdlyCore's (`TerminalLocation.swift`).
 final class TerminalLocator: Sendable {
     struct Probes: Sendable {
@@ -64,13 +64,24 @@ final class TerminalLocator: Sendable {
 
     /// Checks the user's pick and remembers it. False leaves any earlier choice as it was.
     func choose(_ host: TerminalHost, path picked: String) -> Bool {
-        guard let path = Self.realPath(picked), let found = inspect(host, path: path) else { return false }
+        check(host, path: picked).map { save(host, $0) } ?? false
+    }
+
+    /// Checks the user's pick, asking a command-line file what it is, and writes nothing.
+    func check(_ host: TerminalHost, path picked: String) -> TerminalChoice? {
+        guard let path = Self.realPath(picked), let found = inspect(host, path: path) else { return nil }
         if let rule = TerminalFileRule(host) {
             guard let reported = probes.version(found.executable, rule), rule.accepts(reported: reported),
                   // Still the file that was checked before it ran.
-                  inspect(host, path: path)?.identity == found.identity else { return false }
+                  inspect(host, path: path)?.identity == found.identity else { return nil }
         }
-        guard let data = try? JSONEncoder().encode(TerminalChoice(path: path, identity: found.identity)) else { return false }
+        return TerminalChoice(path: path, identity: found.identity)
+    }
+
+    /// Remembers a checked pick if it is still what was checked. Runs nothing.
+    func save(_ host: TerminalHost, _ choice: TerminalChoice) -> Bool {
+        guard inspect(host, path: choice.path)?.identity == choice.identity,
+              let data = try? JSONEncoder().encode(choice) else { return false }
         store.save(host, data)
         return true
     }
