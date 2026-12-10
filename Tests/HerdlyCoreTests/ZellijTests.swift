@@ -764,7 +764,7 @@ private let inputPane = TypedInputPane(host: .zellij, paneID: "lab/terminal_1", 
             == [ZellijPresentation.secondClientLine])
     // product.md names no line for these: the shared not-found and can't-read patterns, as tmux's and WezTerm's cards.
     #expect(ZellijPresentation.settingsRow(on: true, anyTerminalOn: true, read: .binaryNotFound, sessionsSeen: false).problems
-            == ["Herdly can't find Zellij in /opt/homebrew/bin or /usr/local/bin."])
+            == ["Herdly can't find Zellij."])
     #expect(ZellijPresentation.settingsRow(on: true, anyTerminalOn: true, read: .untrustedSocket, sessionsSeen: false).problems
             == [OpenUnavailableReason.hostUnreadable(.zellij).cardLine])
     #expect(ZellijPresentation.settingsRow(on: true, anyTerminalOn: true, read: .unreadable(.commandFailed), sessionsSeen: false).problems

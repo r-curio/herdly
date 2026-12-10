@@ -4,13 +4,16 @@ import HerdlyCore
 
 /// The Herdr app's two routes: herdr-core's own JSON-RPC socket for its terminals and replies, after the
 /// trust check and with a peer check on connect (`HerdrSocket.exchange`); and Herdr.app's command line, from
-/// its fixed executable, for which pane shows which terminal and for Open's focus, run only while the
+/// `binary()`, for which pane shows which terminal and for Open's focus, run only while the
 /// window's socket exists. Herdly never runs `hc`, which starts a core when none runs, and never starts Herdr.
 /// Called only while the Herdr app's switch is on. Blocking: call off the main actor. Nothing here creates a
 /// terminal or writes anywhere but the one terminal passed in. Rules are HerdlyCore's (`HerdrApp.swift`).
 enum HerdrAppNavigation {
-    /// Herdr.app's executable in its fixed locations; never `PATH`.
-    static func binary() -> String? {
+    /// Herdr.app's executable in its fixed locations, else in the app the user chose, checked now (ADR 0028);
+    /// never `PATH`.
+    static func binary() -> String? { TerminalLocator.shared.executable(.herdrApp) }
+
+    static func fixedBinary() -> String? {
         HerdrAppCLI.appBinaryCandidates(home: NSHomeDirectory()).first { path in
             var info = stat()
             return stat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG && access(path, X_OK) == 0

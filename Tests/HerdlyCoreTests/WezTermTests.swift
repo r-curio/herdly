@@ -489,7 +489,7 @@ private var pendingEvidence: ReminderReader.RolloutEvidence {
     let missing = WezTermPresentation.settingsRow(on: true, installed: false, scan: .unreadable(.binaryNotFound), inUse: false)
     #expect(missing.badge == .needsAttention)
     #expect(missing.problems == [.notFound])
-    #expect(WezTermSettingsProblem.notFound.message == "Herdly can't find WezTerm in /Applications or ~/Applications.")
+    #expect(WezTermSettingsProblem.notFound.message == "Herdly can't find WezTerm.")
     let untrusted = WezTermPresentation.settingsRow(on: true, installed: true, scan: .unreadable(.socketUntrusted), inUse: true)
     #expect(untrusted.problems == [.untrustedSocket])
     #expect(WezTermSettingsProblem.untrustedSocket.message

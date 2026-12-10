@@ -66,7 +66,8 @@ public enum TmuxSocketTrust {
     }
 }
 
-/// `tmux` resolves only from fixed locations, as `herdr` does (ADR 0009, ADR 0014), never from `PATH`.
+/// tmux's fixed locations, as `herdr` has (ADR 0009, ADR 0014), never `PATH`. The user's choice is used only
+/// when they have none (ADR 0028).
 public enum TmuxBinary {
     public static let candidates = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"]
 

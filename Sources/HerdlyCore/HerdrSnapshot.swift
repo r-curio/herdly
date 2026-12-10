@@ -10,7 +10,8 @@ import Foundation
 /// notifications continue (ADR 0009). Which reasons the user sees, and where, follows
 /// `docs/product.md` ("Agreed herdr presentation"), not this type.
 public enum HerdrUnavailableReason: Error, Equatable, Hashable, Sendable {
-    /// No executable `herdr` in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`.
+    /// No executable `herdr` in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`, nor a valid choice
+    /// (ADR 0028).
     case herdrNotFound
     /// No socket at the default path, or nothing accepts connections on it.
     case notRunning

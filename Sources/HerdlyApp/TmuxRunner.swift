@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import HerdlyCore
 
-/// Herdly's only route to tmux (#241, ADR 0014): the `tmux` binary from a fixed location, always pointed
+/// Herdly's only route to tmux (#241, ADR 0014): the `tmux` binary from `binary()`, always pointed
 /// at the default socket with `-S`, never at `$TMUX` or a socket chosen with `-L`/`-S`, and with `-N` so
 /// no command ever starts a server. Every command has a bounded wait and runs with a minimal
 /// environment; nothing is retried. Called only while tmux may be contacted (its switch and a terminal
@@ -11,9 +11,8 @@ enum TmuxRunner {
     /// Seconds any one tmux command may run before it is terminated.
     static let timeout: Double = 2
 
-    static func binary() -> String? {
-        TmuxBinary.resolve(isExecutable: { FileManager.default.isExecutableFile(atPath: $0) })
-    }
+    /// `tmux` from its fixed locations, else the file the user chose, checked now (ADR 0028).
+    static func binary() -> String? { TerminalLocator.shared.executable(.tmux) }
 
     static func socketPath() -> String? {
         TmuxDefaultSocket.path(uid: getuid(), environment: ProcessInfo.processInfo.environment, resolve: realPath)

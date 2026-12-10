@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import HerdlyCore
 
-/// Herdly's only route to Zellij (#242, ADR 0014): the `zellij` binary from a fixed location, sessions
+/// Herdly's only route to Zellij (#242, ADR 0014): the `zellij` binary from `binary()`, sessions
 /// found by listing the default socket directory (`<user temporary directory>/zellij-<uid>/
 /// contract_version_1`) directly and addressed with `--session <name>`. Herdly never runs `zellij
 /// list-sessions`, never sets `ZELLIJ_SOCKET_DIR`, and passes Zellij a minimal environment whose
@@ -22,9 +22,8 @@ enum ZellijRunner {
     /// Socket entries read from the default directory; more is unreadable rather than partial.
     static let maximumEntries = 256
 
-    static func binary() -> String? {
-        ZellijBinary.resolve(isExecutable: { FileManager.default.isExecutableFile(atPath: $0) })
-    }
+    /// `zellij` from its fixed locations, else the file the user chose, checked now (ADR 0028).
+    static func binary() -> String? { TerminalLocator.shared.executable(.zellij) }
 
     /// The per-user temporary directory macOS gives every process of this user (`$TMPDIR` in a shell).
     static func temporaryDirectory() -> String? {

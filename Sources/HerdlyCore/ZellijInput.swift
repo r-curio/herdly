@@ -85,8 +85,7 @@ public enum ZellijPresentation {
     public static let versionLine = "Zellij is older than 0.44.1."
     /// product.md, "Problem lines": "Zellij: … more than one `zellij` client process running".
     public static let secondClientLine = "More than one zellij client process is running."
-    /// The not-found pattern WezTerm's and tmux's cards use, naming Zellij's fixed locations.
-    public static let notFoundLine = "Herdly can't find Zellij in /opt/homebrew/bin or /usr/local/bin."
+    public static let notFoundLine = TerminalHost.zellij.notFoundLine
     /// An untrusted socket directory and any other failed read: the shared agreed line.
     public static let unreadableLine = OpenUnavailableReason.hostUnreadable(.zellij).cardLine
     public static let howOpenWorks =

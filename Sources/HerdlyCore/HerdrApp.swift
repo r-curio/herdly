@@ -238,7 +238,7 @@ public enum HerdrAppRPC {
 /// Why Herdr, running, could not be read. Every reason leaves every session it could hold unavailable
 /// (ADR 0013 "Inventory"); none is an empty Herdr.
 public enum HerdrAppUnreadable: Error, Equatable, Hashable, Sendable {
-    /// No Herdr.app in /Applications or ~/Applications, so its command line can't be run.
+    /// No Herdr.app in /Applications, ~/Applications or a valid choice (ADR 0028), so its command line can't be run.
     case appNotFound
     /// A socket is not a Unix socket owned by this user, or others may write to it or its folder.
     case socketUntrusted
@@ -277,7 +277,7 @@ public enum HerdrAppCommandSkip: Equatable, Sendable {
 }
 
 /// Fixed paths, requests and command lines. The app's command line runs only from Herdr.app's own
-/// executable in /Applications or ~/Applications, never from `PATH`, always with arguments (alone, it opens
+/// executable in /Applications, ~/Applications or the user's choice (ADR 0028), never from `PATH`, always with arguments (alone, it opens
 /// the window), and only while the window's socket exists; the core is reached only on its own socket.
 public enum HerdrAppCLI {
     public static let bundleIdentifier = "dev.herdr.app"
@@ -523,7 +523,7 @@ public enum HerdrAppScanStatus: Equatable, Sendable {
 
 /// One Herdr problem line; each is a separate fix (product.md, "Problem lines").
 public enum HerdrAppSettingsProblem: Equatable, Hashable, Sendable {
-    /// No Herdr.app in /Applications or ~/Applications.
+    /// No Herdr.app in /Applications, ~/Applications or a valid choice (ADR 0028).
     case notFound
     /// A socket fails the trust check.
     case untrustedSocket
@@ -532,7 +532,7 @@ public enum HerdrAppSettingsProblem: Equatable, Hashable, Sendable {
 
     public var message: String {
         switch self {
-        case .notFound: "Herdly can't find Herdr in /Applications or ~/Applications."
+        case .notFound: TerminalHost.herdrApp.notFoundLine
         case .untrustedSocket: "Herdly can't read Herdr: its socket isn't private to you."
         case .unreadable: OpenUnavailableReason.hostUnreadable(.herdrApp).cardLine
         }

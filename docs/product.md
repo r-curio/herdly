@@ -398,7 +398,11 @@ Agreed with the user on 2026-10-11 ([issue #213](https://github.com/r-curio/herd
 
 **Problem lines.**
 
-- **Every app:** not found in its fixed locations; can't be read (a scripting error, Automation denied, a socket that is missing or fails its trust check).
+- **Not found** (agreed 2026-12-10, [#517](https://github.com/r-curio/herdly/issues/517)): an app that is on but not found shows "Herdly can't find WezTerm." with **Choose App…**, or **Choose File…** for tmux, Zellij and herdr. Both open the standard macOS picker.
+  - A correct choice clears the line and shows its folder in dim text; the ⋯ menu can then choose another. A wrong one reads "That isn't WezTerm." and can be chosen again. Cancel changes nothing.
+  - Herdly remembers the choice, uses it only when the fixed locations have none, and checks it again before every use ([ADR 0028](adr/0028-use-a-chosen-terminal-only-when-the-fixed-locations-have-none.md)). If it moved or changed identity, the row goes back to "can't find" and Herdly runs nothing. An upgraded tmux, Zellij or herdr file has to be chosen again.
+  - Ghostty, iTerm2 and Terminal.app have no picker: macOS finds them wherever they are.
+- **Every app:** can't be read (a scripting error, Automation denied, a socket that is missing or fails its trust check).
 - **A switched-off app holding sessions:** once Herdly sees a live Claude session whose process ancestry reaches an installed app that is switched off, its row says sessions were seen there and offers to turn it on. Ancestry needs no Automation access.
 - **Multiplexer with no terminal on:** the switch stays usable, the badge reads Needs attention, and the line says "Turn on the terminal you run tmux in." (naming that multiplexer). Herdly contacts a multiplexer only while a terminal is also on (ADR 0014).
 - **tmux:** sessions seen on a socket other than the default can't be reached.

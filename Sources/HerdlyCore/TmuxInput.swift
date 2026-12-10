@@ -108,8 +108,7 @@ public struct TmuxSettingsRow: Equatable, Sendable {
 /// The tmux card in Settings › Terminals, shown since tmux's acceptance (#246, `TerminalHost.showsCard`).
 public enum TmuxPresentation {
     public static let noTerminalLine = "Turn on the terminal you run tmux in."
-    /// The not-found pattern WezTerm's card uses, naming tmux's fixed locations.
-    public static let notFoundLine = "Herdly can't find tmux in /opt/homebrew/bin, /usr/local/bin or /usr/bin."
+    public static let notFoundLine = TerminalHost.tmux.notFoundLine
     /// The ownership failure: the default socket or its server is not this user's.
     public static let untrustedSocketLine = "Herdly can't read tmux's default socket. Check that it runs as you."
     /// Any other failed read: the shared agreed line.

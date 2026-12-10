@@ -503,6 +503,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     let rex = RexState()
     /// Herdr app scan, visits and Open diagnostics (Companion+HerdrApp.swift).
     let herdrApp = HerdrAppState()
+    /// Where each terminal Herdly runs a file of is, and the picker for one it can't find (#517).
+    let terminalLocations = TerminalLocations()
     /// tmux scan, visits and typed routes (Companion+Tmux.swift, #241).
     let tmux = TmuxState()
     /// Zellij scan, visits and typed routes (Companion+Zellij.swift, #242).
@@ -3730,6 +3732,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
         guard host != .ghostty, hostSwitches.isOn(host) != on else { return }
         hostSwitches.set(host, on: on)
         if previewMode == nil { UserDefaults.standard.set(on, forKey: host.defaultsKey) }
+        terminalLocations.switchChanged(host)
         if host == .herdr { scanHerdr() }
         if host == .iTerm2 { iTerm2SwitchChanged(on) }
         if host == .terminalApp { terminalAppSwitchChanged(on) }
