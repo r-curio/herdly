@@ -33,9 +33,10 @@ ln -s /Applications "$staging/Applications"
 
 mkdir -p "$(dirname "$dmg")"
 rm -f "$dmg"
-# `diskutil image create` (macOS 26 and later) replaces `hdiutil create -srcfolder`, which on
-# macOS 27 fails with "Resource busy" even for a tiny folder. Older hosts keep using hdiutil.
-if diskutil image create from --help >/dev/null 2>&1; then
+# `diskutil image create from` replaces `hdiutil create -srcfolder`, which on macOS 27 fails with
+# "Resource busy" even for a tiny folder. macOS 15 has the command without --volumeName, so look
+# for the option itself; hosts that lack it keep using hdiutil.
+if diskutil image create from --help 2>/dev/null | grep -q -e '--volumeName'; then
     diskutil image create from --format UDZO --volumeName Herdly "$staging" "$dmg" >/dev/null \
         || fail "diskutil could not create the image"
 else
