@@ -94,6 +94,8 @@ Use `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, and `won
 
 Run from the repository root. The local checks below are the required gate for merges and release candidates. [CI](.github/workflows/macos.yml) is optional: when a run is available, report its result accurately, but an unavailable or unstarted run does not block work.
 
+On a Mac with only the Command Line Tools, `swift test` and `sh scripts/build-app.sh` need the SDK and plugin settings in [Contributing](CONTRIBUTING.md#requirements). Report a full-suite failure with its failing assertion and the load average; a later pass does not cancel it.
+
 | Purpose | Command |
 | --- | --- |
 | Core suite | `swift test` |
