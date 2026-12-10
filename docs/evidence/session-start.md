@@ -88,9 +88,20 @@ What happens after a person answers was not tested. Through the two terminal app
 | Signed out | Shows sign-in, with the trust dialog for the link's folder | Not tested |
 
 - **Codex** ran as a separate, signed-out instance with its own profile and `CODEX_HOME`, and a local model provider that needs no sign-in. Its page was read through the app's debugging port. A normal signed-in profile was not tested.
-- **Claude Desktop** was the user's own running app, sent one link. Two seconds later its log recorded `saveTrust` for the link's folder, and `~/.claude.json` now marks that folder trusted. Whether the app did this by itself or someone clicked a prompt is unknown. **Settle this before #518 uses the link**, since Herdly must never answer a trust prompt.
+- **Claude Desktop** was the user's own running app, sent one link. Two seconds later its log recorded `saveTrust` for the link's folder, and `~/.claude.json` now marks that folder trusted. Whether the app did this by itself or someone clicked a prompt is unknown. #518 therefore leaves `folder` out of the link ([below](#claude-desktops-link-and-folder-trust-source-inspection)).
 - **Documentation:** OpenAI says the `codex://new` link fills the composer and does not send the prompt ([commands](https://learn.chatgpt.com/docs/reference/commands)). The Claude link is undocumented.
 - **Source inspection:** Claude.app's handler reads `q` (or `prompt`) and `folder`, and opens a draft. [Our earlier evidence](claude-desktop-sessions.md) needed a Return to submit, on version 5.11492.5.
+
+### Claude Desktop's link and folder trust (source inspection)
+
+Read for #518 on 2026-12-10 from Claude.app 18.35363.2's bundled JavaScript. Nothing was run and no link was opened.
+
+- The `claude://code/new` handler opens a draft with the prompt and folder. No trust write was seen in the handler itself.
+- Trust is saved by a call the app's page makes (`saveTrust`). The main process saves it without asking anyone, so any question to the user is the page's job.
+- In the bundled pages, the uses that were read follow the user accepting a trust dialog. Whether a signed-in app runs those bundled pages or newer ones from the web was not established.
+- Some other paths in the main process save trust without a dialog, for imported CLI sessions and dispatched tasks.
+
+So the code doesn't show that the user is always asked, and the cause of the `saveTrust` above is still unknown. Herdly's link carries only the prompt (`claude://code/new?q=…`), and the user chooses the folder in Claude. **That shorter link has not been opened.**
 
 ## 3. Hooks in a Claude session that is already running
 
@@ -129,9 +140,28 @@ This proves the status check that the Settings row reads, not the row itself: He
 
 Not tested: the app uses the real `~/.claude`, which already has Herdly's hooks, and testing would mean changing it. As a partial check, its bundled Claude Code 2.1.335 was run directly over stream-json pipes with `--setting-sources=user,project,local`. It picked up the hooks in the same process in both cases. That covers the binary, not how the app runs it.
 
+## 4. Herdly's own start code (#518)
+
+Recorded 2026-12-10 with the versions above. A temporary test, not committed, ran the app's `SessionStarter` with this branch's debug build of `HerdlyHook` as launcher, and section 1's isolation: isolated agent roots, seeded trust, the stand-in API, and the awkward folder. Each terminal got four starts in a row: Codex, Claude, Codex, Claude. Herdly itself was not launched.
+
+| Check | Terminal.app | Herdr app |
+| --- | --- | --- |
+| App before the first start | Closed; the start launched it | Separate window already open, no space yet |
+| Starts proven by Herdly's own check | 4 of 4 | 4 of 4 |
+| Click to proof, Codex | 4.8 s, then 0.8 s | 6.4 s, then 0.6 s |
+| Click to proof, Claude | 1.2 s, then 0.6 s | 1.2 s, then 0.6 s |
+| Folder and arguments | Exact | Exact |
+| Files after the start | Only the launcher's note, then none | The same |
+
+- **Launcher:** Terminal.app opens a fixed `/bin/sh` file that runs `HerdlyHook --start-session`; the Herdr app runs the helper directly through `space.new`. The support path had a space in it. No Python is needed.
+- **Permission:** opening the file sends no Apple event. Reading Terminal's titles for Codex used Automation access this lab's parent app already had.
+- **Environment:** both agents saw the `PATH` of the user's login shell. A lab wrapper stood in for each agent's program, to point it at the isolated root, and then became the real one.
+
+**Not shown:** the onboarding window or the notch driving this; a packaged or notarized build; the user's own accounts and settings; a real trust prompt; Terminal.app without Automation access; Herdly opening a closed Herdr window, which can't be kept apart from the user's own; and starting through the desktop apps.
+
 ## Effect on the blocked tickets
 
-- **#518:** offer Terminal.app and the Herdr app; add another terminal only after its own live run. Choose Claude's session id; tie Codex by title on the started tty. Treat "Didn't start" as provisional. Resolve the Claude Desktop trust question before using its link.
+- **#518:** offer Terminal.app and the Herdr app; add another terminal only after its own live run. Choose Claude's session id; tie Codex by title on the started tty. Treat "Didn't start" as provisional. The Claude Desktop trust question is unresolved, so its link carries no folder.
 - **#519:** the condition to build it is met for Claude Code in a terminal. An idle session proves nothing until it is next used, so the row turns Ready on the first prompt after setup, not at once. Claude Desktop's Code tab still needs its own result.
 
 ## Rerunning

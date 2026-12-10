@@ -258,6 +258,8 @@ public struct SessionStartFlow: Equatable, Sendable {
     public private(set) var folders: [String] = []
     public private(set) var folder: String?
     public private(set) var attempts: [SessionStartAttempt] = []
+    /// The attempts whose terminal or app took the launch.
+    private var accepted: Set<UUID> = []
     private var chosenPlace: SessionStartPlace?
     private var rows: [AgentSource: Row] = [:]
     /// Every row of the first click has had its answer, so the step can be left with Continue.
@@ -333,13 +335,21 @@ public struct SessionStartFlow: Equatable, Sendable {
             let send = "Press Return in \(offered.count > 1 ? "each" : "the") app to send the first message."
             return offered.contains(.claude) ? send + " Choose Claude's folder in Claude." : send
         }
-        return offered.contains { row($0) == .didNotStart } ? "Check the new window first. The agent may be waiting for an answer there." : nil
+        let mayWait = attempts.contains { row($0.agent) == .didNotStart && accepted.contains($0.id) }
+        return mayWait ? "Check the new window first. The agent may be waiting for an answer there." : nil
     }
 
     /// The line under an agent's row.
     public func problem(_ agent: AgentSource) -> String? {
         guard row(agent) == .unconfirmed, let last = attempts.last(where: { $0.agent == agent }) else { return nil }
         return "Herdly can't read \(last.place.title)'s tabs, so it can't confirm this session."
+    }
+
+    /// Whether macOS's Automation setting can fix `problem`.
+    public func needsAutomation(_ agent: AgentSource) -> Bool {
+        guard row(agent) == .unconfirmed, case .terminal(let host)? = attempts.last(where: { $0.agent == agent })?.place
+        else { return false }
+        return host.needsAutomationAccess
     }
 
     // MARK: Buttons
@@ -392,6 +402,7 @@ public struct SessionStartFlow: Equatable, Sendable {
 
     /// Whether the launch was handed over. That is never proof of a session.
     public mutating func launched(_ attempt: SessionStartAttempt, _ accepted: Bool) {
+        if accepted { self.accepted.insert(attempt.id) }
         guard attempts.last(where: { $0.agent == attempt.agent }) == attempt, rows[attempt.agent] == .starting else { return }
         if attempt.place == .desktopApps {
             rows[attempt.agent] = accepted ? .opened : .didNotOpen

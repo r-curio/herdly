@@ -139,9 +139,11 @@ struct OnboardingStartStep: View {
                     row(agent)
                     if let problem = start.problem(agent) {
                         OnboardingProblem(text: problem) {
-                            Button("Open Settings…") { model.actions.openAutomationSettings() }
-                                .buttonStyle(OnboardingFixButtonStyle())
-                                .accessibilityHint("Opens Privacy & Security, Automation")
+                            if start.needsAutomation(agent) {
+                                Button("Open Settings…") { model.actions.openAutomationSettings() }
+                                    .buttonStyle(OnboardingFixButtonStyle())
+                                    .accessibilityHint("Opens Privacy & Security, Automation")
+                            }
                         }
                         .padding(.leading, Self.textInset - OnboardingStyle.rowInset)
                         .padding(.bottom, 10)

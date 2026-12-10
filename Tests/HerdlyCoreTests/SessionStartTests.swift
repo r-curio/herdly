@@ -205,6 +205,7 @@ private func check(_ attempt: SessionStartAttempt, _ events: [SessionStartEvent]
     start.observed([:], at: 130)
     #expect(start.row(.codex) == .didNotStart && start.row(.claude) == .started)
     #expect(start.primaryTitle == "Continue" && start.primaryEnabled && !start.showsSkip && !start.finished)
+    #expect(start.note == "Check the new window first. The agent may be waiting for an answer there.")
     start.observed([attempts[0].id: .started], at: 500)
     #expect(start.row(.codex) == .started && start.finished)
 }
@@ -214,6 +215,8 @@ private func check(_ attempt: SessionStartAttempt, _ events: [SessionStartEvent]
     let first = start.start(at: 100)
     start.launched(first[0], false)
     #expect(start.row(.codex) == .didNotStart && start.row(.claude) == .starting)
+    // No window opened, so there is none to check.
+    #expect(start.note == nil)
     start.observed([first[1].id: .started], at: 101)
     let refused = start.tryAgain(.claude, at: 102)
     #expect(refused == nil)
@@ -242,6 +245,7 @@ private func check(_ attempt: SessionStartAttempt, _ events: [SessionStartEvent]
     start.observed([first.id: .untied], at: 130)
     #expect(start.row(.codex) == .unconfirmed && !start.finished && start.primaryTitle == "Continue")
     #expect(start.problem(.codex) == "Herdly can't read Terminal.app's tabs, so it can't confirm this session.")
+    #expect(start.needsAutomation(.codex))
     start.observed([first.id: .started], at: 140)
     #expect(start.row(.codex) == .started && start.problem(.codex) == nil)
 }
