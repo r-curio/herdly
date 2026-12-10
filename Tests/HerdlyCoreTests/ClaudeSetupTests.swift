@@ -366,7 +366,7 @@ private func settingsObject(_ data: Data) throws -> [String: Any] {
     #expect(FileManager.default.fileExists(atPath: first.stateURL.path))
     #expect(FileManager.default.fileExists(atPath: second.stateURL.path))
 
-    // Old events and later non-SessionStart events never prove a new root connection.
+    // An event from before setup never proves a new root connection.
     let stateData = try Data(contentsOf: first.stateURL)
     let state = try #require(JSONSerialization.jsonObject(with: stateData) as? [String: Any])
     let installationID = try #require(state["installationID"] as? String)
@@ -379,21 +379,6 @@ private func settingsObject(_ data: Data) throws -> [String: Any] {
         .write(to: first.eventsDirectory.appendingPathComponent("stale.json"))
     #expect(installer.status(roots: first, capabilities: capabilities)
             == .configuredAwaitingRestart("Configured; start a new Claude session in this root to verify delivery. Sessions already running may still report activity; restart them so Herdly can match their terminal tabs."))
-    let nonSessionEvent = Data(#"{"hook_event_name":"PreToolUse","source":"herdly-claude-hook-v1","installation_id":"PLACEHOLDER","session_id":"session-new","received_at":"2026-09-20T00:00:00Z","captured_at":PLACEHOLDER_TIME}"#.utf8)
-    try Data(String(data: nonSessionEvent, encoding: .utf8)!
-        .replacingOccurrences(of: "PLACEHOLDER_TIME", with: String(Date().timeIntervalSince1970))
-        .replacingOccurrences(of: "PLACEHOLDER", with: installationID).utf8)
-        .write(to: first.eventsDirectory.appendingPathComponent("non-session.json"))
-    #expect(installer.status(roots: first, capabilities: capabilities)
-            == .configuredAwaitingRestart("Configured; start a new Claude session in this root to verify delivery. Sessions already running may still report activity; restart them so Herdly can match their terminal tabs."))
-    let resumedEvent = Data(#"{"hook_event_name":"SessionStart","session_start_source":"resume","source":"herdly-claude-hook-v1","installation_id":"PLACEHOLDER","session_id":"session-old","received_at":"2026-09-20T00:00:00Z","captured_at":PLACEHOLDER_TIME}"#.utf8)
-    try Data(String(data: resumedEvent, encoding: .utf8)!
-        .replacingOccurrences(of: "PLACEHOLDER_TIME", with: String(Date().timeIntervalSince1970))
-        .replacingOccurrences(of: "PLACEHOLDER", with: installationID).utf8)
-        .write(to: first.eventsDirectory.appendingPathComponent("resumed.json"))
-    #expect(installer.status(roots: first, capabilities: capabilities)
-            == .configuredAwaitingRestart("Configured; start a new Claude session in this root to verify delivery. Sessions already running may still report activity; restart them so Herdly can match their terminal tabs."))
-
     let event = Data(#"{"hook_event_name":"SessionStart","session_start_source":"startup","source":"herdly-claude-hook-v1","installation_id":"PLACEHOLDER","session_id":"session-a","received_at":"2026-09-20T00:00:00Z","captured_at":PLACEHOLDER_TIME}"#.utf8)
     let eventData = Data(String(data: event, encoding: .utf8)!
         .replacingOccurrences(of: "PLACEHOLDER_TIME", with: String(Date().timeIntervalSince1970))
@@ -439,6 +424,187 @@ private func settingsObject(_ data: Data) throws -> [String: Any] {
             == ClaudeSetupRequirements.titleDisableEnvironmentValue)
     #expect(!FileManager.default.fileExists(atPath: first.stateURL.path))
     #expect(FileManager.default.fileExists(atPath: second.stateURL.path))
+}
+
+// MARK: Which events finish setup (#519)
+
+/// A configured Claude folder in a temporary directory, and the records its sessions would leave.
+private struct ConfiguredClaude {
+    let roots: ClaudeSetupRoots
+    let installer = ClaudeSetupInstaller()
+
+    init(in directory: URL, name: String = "claude") throws {
+        roots = HerdlyCoreTests.roots(in: directory, name: name)
+        try configure()
+    }
+
+    func configure(helper: String = "helper-v1") throws {
+        let settings = try? Data(contentsOf: roots.settingsURL)
+        let plan = ClaudeSetupPlanner.plan(capabilities: capabilities, settings: settings ?? Data("{}".utf8),
+                                           helperPath: roots.helperURL, eventsPath: roots.eventsDirectory,
+                                           settingsExisted: settings != nil)
+        _ = try installer.install(plan, roots: roots, helper: Data(helper.utf8), capabilities: capabilities)
+    }
+
+    var status: ClaudeConnectionStatus { installer.status(roots: roots, capabilities: capabilities) }
+
+    func installedAt() throws -> Double { try #require(installer.installedAt(for: roots)) }
+
+    func record(_ event: String = "UserPromptSubmit", startSource: String? = nil, after: Double = 0) throws -> [String: Any] {
+        let state = try settingsObject(Data(contentsOf: roots.stateURL))
+        var record: [String: Any] = ["hook_event_name": event, "source": ClaudeSetupRequirements.helperSource,
+                                     "installation_id": try #require(state["installationID"] as? String),
+                                     "session_id": "running", "received_at": "2026-12-10T00:00:00Z",
+                                     "captured_at": try installedAt() + after]
+        record["session_start_source"] = startSource
+        return record
+    }
+
+    /// The status with `data` as the folder's only record.
+    func status(with data: Data) throws -> ConnectionProof {
+        let url = roots.eventsDirectory.appendingPathComponent("record.json")
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        return ConnectionProof(connected: status == .connected, awaiting: status.isAwaitingRestart,
+                               delivered: installer.deliveredSessionIDs(for: roots))
+    }
+
+    func status(with record: [String: Any]) throws -> ConnectionProof {
+        try status(with: JSONSerialization.data(withJSONObject: record))
+    }
+}
+
+private struct ConnectionProof: Equatable {
+    let connected: Bool
+    let awaiting: Bool
+    let delivered: Set<String>
+    static let proven = ConnectionProof(connected: true, awaiting: false, delivered: ["running"])
+    static let unproven = ConnectionProof(connected: false, awaiting: true, delivered: [])
+}
+
+private func withTemporaryDirectory(_ body: (URL) throws -> Void) throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("herdly-claude-" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try body(directory)
+}
+
+@Test func anyInstalledClaudeEventAfterSetupFinishesIt() throws {
+    try withTemporaryDirectory { directory in
+        let claude = try ConfiguredClaude(in: directory)
+        #expect(claude.status.isAwaitingRestart)
+        let events = Set(ClaudeSetupRequirements.hookDefinitions.map(\.event))
+        #expect(events == ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
+                           "PostToolBatch", "PermissionRequest", "Stop", "StopFailure", "SessionEnd",
+                           "SubagentStart", "SubagentStop", "Notification"])
+        for event in events.sorted() {
+            #expect(try claude.status(with: claude.record(event)) == .proven, "\(event)")
+        }
+        for source in ["startup", "resume", "clear", "compact"] {
+            #expect(try claude.status(with: claude.record("SessionStart", startSource: source)) == .proven, "\(source)")
+        }
+    }
+}
+
+@Test func claudeEventsFromElsewhereOrBeforeSetupProveNothing() throws {
+    try withTemporaryDirectory { directory in
+        let claude = try ConfiguredClaude(in: directory)
+        let other = try ConfiguredClaude(in: directory, name: "other")
+
+        // Another folder: its events connect it alone, and its record proves nothing here.
+        let elsewhere = try other.record()
+        let url = other.roots.eventsDirectory.appendingPathComponent("event.json")
+        try JSONSerialization.data(withJSONObject: elsewhere).write(to: url)
+        #expect(other.status == .connected)
+        #expect(claude.status.isAwaitingRestart)
+        #expect(try claude.status(with: elsewhere) == .unproven)
+
+        // Another installation of this folder, such as one undone earlier.
+        #expect(try claude.status(with: claude.record().merging(["installation_id": UUID().uuidString]) { $1 }) == .unproven)
+
+        // Before setup, or further ahead than clocks may differ.
+        for event in ClaudeSetupRequirements.hookEvents.sorted() {
+            #expect(try claude.status(with: claude.record(event, after: -60)) == .unproven, "\(event)")
+            #expect(try claude.status(with: claude.record(event, after: -0.5)) == .unproven, "\(event)")
+        }
+        #expect(try claude.status(with: claude.record(after: 3600)) == .unproven)
+    }
+}
+
+@Test func malformedClaudeRecordsProveNothing() throws {
+    try withTemporaryDirectory { directory in
+        let claude = try ConfiguredClaude(in: directory)
+        let valid = try claude.record()
+        #expect(try claude.status(with: valid) == .proven)
+        for key in valid.keys.sorted() {
+            #expect(try claude.status(with: valid.filter { $0.key != key }) == .unproven, "missing \(key)")
+        }
+        let wrong: [(String, Any)] = [
+            ("hook_event_name", "SomethingElse"), ("hook_event_name", "userpromptsubmit"), ("hook_event_name", 1),
+            ("source", "herdly-hook-v1"), ("session_id", ""), ("session_id", 1), ("received_at", ""),
+            ("captured_at", "now"), ("prompt", String(repeating: "x", count: 64 * 1024))
+        ]
+        for (key, value) in wrong {
+            #expect(try claude.status(with: valid.merging([key: value]) { $1 }) == .unproven, "\(key)")
+        }
+        let data = try JSONSerialization.data(withJSONObject: valid)
+        for broken in [Data(), Data("not json".utf8), Data("[]".utf8), data.dropLast()] {
+            #expect(try claude.status(with: Data(broken)) == .unproven)
+        }
+        // A link to a valid record is not a record.
+        let outside = directory.appendingPathComponent("outside.json")
+        try data.write(to: outside)
+        try FileManager.default.createSymbolicLink(at: claude.roots.eventsDirectory.appendingPathComponent("link.json"),
+                                                   withDestinationURL: outside)
+        #expect(claude.status.isAwaitingRestart)
+    }
+}
+
+@Test func runningClaudeSetupAgainNeedsAnEventFromAfterIt() throws {
+    try withTemporaryDirectory { directory in
+        let claude = try ConfiguredClaude(in: directory)
+        let events = claude.roots.eventsDirectory
+        try JSONSerialization.data(withJSONObject: claude.record()).write(to: events.appendingPathComponent("first.json"))
+        #expect(claude.status == .connected)
+        let first = try claude.record()
+        let firstInstalledAt = try claude.installedAt()
+
+        // A helper update changes no hooks: setup's time, and so its proof, stand.
+        #expect(try claude.installer.refreshHelper(roots: claude.roots, helper: Data("helper-v2".utf8)) == .updated)
+        #expect(try claude.installedAt() == firstInstalledAt)
+        #expect(claude.status == .connected)
+
+        // Configure again after a hook went missing keeps the installation ID, but not the old proof,
+        // nor a busy session's event from just before it.
+        var settings = try settingsObject(Data(contentsOf: claude.roots.settingsURL))
+        var hooks = try #require(settings["hooks"] as? [String: Any])
+        hooks.removeValue(forKey: "SubagentStop")
+        settings["hooks"] = hooks
+        try JSONSerialization.data(withJSONObject: settings).write(to: claude.roots.settingsURL)
+        try claude.configure(helper: "helper-v2")
+        #expect(try claude.installedAt() > firstInstalledAt)
+        #expect(try claude.record()["installation_id"] as? String == first["installation_id"] as? String)
+        #expect(claude.status.isAwaitingRestart)
+        #expect(try claude.status(with: claude.record("PostToolUse", after: -0.1)) == .unproven)
+        #expect(try claude.status(with: claude.record("PostToolUse")) == .proven)
+    }
+}
+
+@Test func undoingClaudeSetupStillRemovesOnlyStartupRecords() throws {
+    try withTemporaryDirectory { directory in
+        let claude = try ConfiguredClaude(in: directory)
+        let events = claude.roots.eventsDirectory
+        for (name, record) in [("startup", try claude.record("SessionStart", startSource: "startup")),
+                               ("clear", try claude.record("SessionStart", startSource: "clear")),
+                               ("prompt", try claude.record())] {
+            try JSONSerialization.data(withJSONObject: record).write(to: events.appendingPathComponent(name + ".json"))
+        }
+        #expect(try claude.installer.undo(roots: claude.roots) == .notConfigured)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: events.path).sorted() == ["clear.json", "prompt.json"])
+
+        // What undo left belongs to the old installation, so setting up again starts unproven.
+        try claude.configure()
+        #expect(claude.status.isAwaitingRestart)
+    }
 }
 
 @Test func claudeSetupRejectsChangedOwnedHookAndMalformedSettingsWithoutWriting() throws {

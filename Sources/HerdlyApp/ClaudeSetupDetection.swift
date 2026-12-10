@@ -513,8 +513,8 @@ final class ClaudeSetupModel: ObservableObject {
         }
     }
 
-    /// Re-checks only the roots waiting for a new Claude session, which nothing else would notice
-    /// landing (#364). A root that stopped waiting gets a full refresh; connected roots cost nothing.
+    /// Re-checks only the roots waiting for a Claude session's first event, which nothing else would
+    /// notice landing (#364). A root that stopped waiting gets a full refresh; connected roots cost nothing.
     func recheckAwaitingRestart() {
         let waiting = roots.filter { $0.status.isAwaitingRestart }
         guard restartRecheck.start(now: ProcessInfo.processInfo.systemUptime, anyWaiting: !waiting.isEmpty) else { return }

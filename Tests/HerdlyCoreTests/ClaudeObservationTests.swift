@@ -1076,3 +1076,29 @@ private func claudeTurn(_ promptID: String, session: String = "session-1", scope
     defer { try? FileManager.default.removeItem(at: quiet) }
     #expect(scanClaude(quiet).latestSessionStartAt == nil)
 }
+
+/// A session that was running during an update keeps the old version, so nothing it sends clears
+/// Restart required, though the same events finish a first setup (#519).
+@Test func onlyANewClaudeSessionClearsRestartRequiredAfterAnUpdate() throws {
+    func start(_ source: String, at time: Double, session: String) -> [String: Any] {
+        claudeRecord("SessionStart", at: time, session: session).merging(["session_start_source": source]) { $1 }
+    }
+    func restartRequired(after records: [[String: Any]]) throws -> Bool {
+        var updates = AgentUpdates()
+        _ = updates.begin(.claudeCode)
+        updates.finish(.claudeCode, command: AgentUpdateCommand(executable: "/opt/homebrew/bin/claude", arguments: ["update"]),
+                       result: .finished(status: 0, output: .init(), errors: .init()),
+                       detection: AgentUpdateDetection(version: "2.1.333", meetsMinimum: true), now: 100)
+        let root = try makeClaudeEvents(records)
+        defer { try? FileManager.default.removeItem(at: root) }
+        if let started = scanClaude(root).latestSessionStartAt { updates.sessionStarted(.claude, at: started) }
+        return updates.restartRequired(.claude)
+    }
+    let running = [start("startup", at: 50, session: "old")]
+        + ClaudeSetupRequirements.hookDefinitions.map(\.event).filter { $0 != "SessionStart" }.enumerated().map {
+            claudeRecord($1, at: 101 + Double($0), session: "old")
+        }
+        + [start("compact", at: 130, session: "old"), start("clear", at: 131, session: "cleared")]
+    #expect(try restartRequired(after: running))
+    #expect(try !restartRequired(after: running + [start("startup", at: 140, session: "new")]))
+}

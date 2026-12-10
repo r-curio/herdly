@@ -33,7 +33,8 @@ PROMPT = "Reply with the single word ready. Do not use any tools."
 
 def build():
     sources = sorted(str(p) for p in (REPO / "Sources/HerdlyCore").glob("*.swift"))
-    if not CONFIGURE.exists() or CONFIGURE.stat().st_mtime < (HERE / "configure.swift").stat().st_mtime:
+    newest = max(os.stat(path).st_mtime for path in [HERE / "configure.swift", *sources])
+    if not CONFIGURE.exists() or CONFIGURE.stat().st_mtime < newest:
         subprocess.run(["swiftc", "-swift-version", "6", "-parse-as-library", "-module-name", "Configure",
                         "-o", str(CONFIGURE), str(HERE / "configure.swift"), *sources], check=True)
     if not HELPER.exists():

@@ -124,7 +124,7 @@ public struct ClaudeInventoryScan: Equatable, Sendable {
 
     /// Setup's count of active sessions that need a restart to load Herdly's hooks: those whose
     /// lifecycle needs one and, when `installedAt` is known, started before it without a delivered
-    /// startup hook. Every one counts while the installation time is unknown.
+    /// hook event. Every one counts while the installation time is unknown.
     public func restartCount(installedAt: Double?, deliveredSessionIDs: Set<String>) -> Int {
         sessions.filter { session in
             guard session.lifecycle.needsRestart else { return false }
