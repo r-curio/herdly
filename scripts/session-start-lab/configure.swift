@@ -1,6 +1,6 @@
 // Runs Herdly's real Claude or Codex setup against lab folders only, and prints the connection status.
 // Build: see lab.py (compiled as one module with Sources/HerdlyCore).
-//   configure <claude|codex> <install|status> <lab folder> <HerdlyHook binary> <agent version> [title]
+//   configure <claude|codex> <install|status> <lab folder> <HerdlyHook binary> <agent version> [title] [statusline]
 // <lab folder>/config is the agent's configuration root, /helper Herdly's support folder, /events its records.
 import Foundation
 
@@ -24,7 +24,9 @@ import Foundation
                 let plan = ClaudeSetupPlanner.plan(
                     capabilities: capabilities, settings: current ?? Data("{}".utf8), helperPath: roots.helperURL,
                     eventsPath: events, sourceScope: root, policy: policy, usageEnabled: true,
-                    settingsExisted: current != nil, installRecordPresent: false)
+                    settingsExisted: current != nil, installRecordPresent: false,
+                    // The lab's own status line is a plain echo, so the compatibility probe is not run.
+                    statusLineCompatible: args.contains("statusline") ? true : nil)
                 _ = try ClaudeSetupInstaller().install(plan, roots: roots, helper: helper, capabilities: capabilities)
             }
             print(ClaudeSetupInstaller().status(roots: roots, capabilities: capabilities,

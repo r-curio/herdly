@@ -673,6 +673,7 @@ public enum ClaudeSetupError: Error, Equatable, CustomStringConvertible, Localiz
 }
 
 private struct ClaudeInstallState: Codable {
+    var formatVersion: InstallRecordFormat?
     let rootPath: String
     var helper: Data
     let installationID: String
@@ -688,7 +689,7 @@ private struct ClaudeInstallState: Codable {
     let installedStatusLine: Data?
 
     private enum CodingKeys: String, CodingKey {
-        case rootPath, helper, installationID, ownedHooks, ownedEnvironment, installedSettings,
+        case formatVersion, rootPath, helper, installationID, ownedHooks, ownedEnvironment, installedSettings,
              originalSettings, installedAt, backupDirectory, usageEnabled, environmentOwnershipRecorded,
              originalStatusLine, installedStatusLine
     }
@@ -698,6 +699,7 @@ private struct ClaudeInstallState: Codable {
          installedAt: TimeInterval, backupDirectory: String?, usageEnabled: Bool,
          originalStatusLine: Data? = nil, installedStatusLine: Data? = nil,
          environmentOwnershipRecorded: Bool = true) {
+        formatVersion = .current
         self.rootPath = rootPath
         self.helper = helper
         self.installationID = installationID
@@ -715,6 +717,7 @@ private struct ClaudeInstallState: Codable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        formatVersion = try container.decodeIfPresent(InstallRecordFormat.self, forKey: .formatVersion)
         rootPath = try container.decode(String.self, forKey: .rootPath)
         helper = try container.decode(Data.self, forKey: .helper)
         installationID = try container.decode(String.self, forKey: .installationID)
@@ -776,7 +779,10 @@ public struct ClaudeSetupInstaller {
         var settingsChange = plan.settingsChange
         let existingState: ClaudeInstallState?
         if fileManager.fileExists(atPath: roots.stateURL.path) {
-            guard let state = try? readState(roots) else {
+            let state: ClaudeInstallState
+            do { state = try readState(roots) }
+            catch ClaudeSetupError.conflict(let message) { throw ClaudeSetupError.conflict(message) }
+            catch {
                 throw ClaudeSetupError.conflict("Herdly Claude setup state is missing or inconsistent; review setup before changing this root.")
             }
             guard state.rootPath == roots.configDirectory.path,
@@ -883,18 +889,21 @@ public struct ClaudeSetupInstaller {
     public func refreshHelper(roots: ClaudeSetupRoots, helper: Data) throws -> HelperRefreshResult {
         guard !helper.isEmpty else { return .skipped("The bundled Herdly helper is unavailable.") }
         guard fileManager.fileExists(atPath: roots.stateURL.path) else { return .skipped("Claude setup is not installed.") }
-        guard let originalState = try? readableData(at: roots.stateURL),
-              var state = try? JSONDecoder().decode(ClaudeInstallState.self, from: originalState),
-              state.rootPath == roots.configDirectory.path,
-              UUID(uuidString: state.installationID) != nil else {
-            return .skipped("Herdly Claude setup state is missing or inconsistent.")
-        }
+        let inconsistent = "Herdly Claude setup state is missing or inconsistent."
+        guard let originalState = try? readableData(at: roots.stateURL) else { return .skipped(inconsistent) }
+        var state: ClaudeInstallState
+        do { state = try decodeState(originalState) }
+        catch ClaudeSetupError.conflict(let message) { return .skipped(message) }
+        catch { return .skipped(inconsistent) }
+        guard state.rootPath == roots.configDirectory.path,
+              UUID(uuidString: state.installationID) != nil else { return .skipped(inconsistent) }
         guard let installed = try? readableData(at: roots.helperURL) else {
             return .skipped("Herdly's Claude helper is missing or unreadable.")
         }
         guard installed == state.helper else { return .skipped("Herdly's Claude helper differs from the one it installed.") }
         guard installed != helper else { return .current }
         state.helper = helper
+        state.formatVersion = .current
         let updatedState = try JSONEncoder().encode(state)
         do {
             try SetupFileWriter.replaceExecutable(helper, at: roots.helperURL, fileManager: fileManager)
@@ -926,10 +935,14 @@ public struct ClaudeSetupInstaller {
             }
             return .notConfigured
         }
-        guard let state = try? readState(roots), state.rootPath == roots.configDirectory.path,
-              UUID(uuidString: state.installationID) != nil else {
-            return .conflict("Herdly Claude setup state is missing or inconsistent; review setup before changing this root.")
-        }
+        let inconsistent = "Herdly Claude setup state is missing or inconsistent; review setup before changing this root."
+        let state: ClaudeInstallState
+        do { state = try readState(roots) }
+        catch ClaudeSetupError.conflict(let message) { return .conflict(message) }
+        catch { return .conflict(inconsistent) }
+        guard state.rootPath == roots.configDirectory.path,
+              UUID(uuidString: state.installationID) != nil else { return .conflict(inconsistent) }
+        if let reason = SetupFileRefusal.reason(at: roots.settingsURL, fileManager: fileManager) { return .malformed(reason) }
         guard let settings = try? readableData(at: roots.settingsURL),
               let object = try? ClaudeSetupPlanner.jsonObject(settings) else {
             return .malformed("Claude settings.json is missing or unreadable.")
@@ -1276,7 +1289,12 @@ public struct ClaudeSetupInstaller {
 
     private func readState(_ roots: ClaudeSetupRoots) throws -> ClaudeInstallState {
         guard let data = try readableData(at: roots.stateURL) else { throw ClaudeSetupError.failed("Herdly Claude setup is not installed.") }
-        return try JSONDecoder().decode(ClaudeInstallState.self, from: data)
+        return try decodeState(data)
+    }
+
+    private func decodeState(_ data: Data) throws -> ClaudeInstallState {
+        do { return try JSONDecoder().decode(ClaudeInstallState.self, from: data) }
+        catch let unknown as UnknownInstallRecordFormat { throw ClaudeSetupError.conflict(unknown.message(agent: "Claude")) }
     }
 
     /// Whether one record proves that a Claude session loaded this installation's hooks after setup: any
@@ -1302,9 +1320,10 @@ public struct ClaudeSetupInstaller {
     }
 
     private func readableData(at url: URL) throws -> Data? {
+        if let reason = SetupFileRefusal.reason(at: url, fileManager: fileManager) { throw ClaudeSetupError.conflict(reason) }
         guard fileManager.fileExists(atPath: url.path) else { return nil }
         guard isRegularFile(at: url), let handle = try? FileHandle(forReadingFrom: url),
-              let data = try? handle.read(upToCount: 20 * 1024 * 1024 + 1), data.count <= 20 * 1024 * 1024 else {
+              let data = try? handle.read(upToCount: 20 * 1024 * 1024 + 1) ?? Data(), data.count <= 20 * 1024 * 1024 else {
             throw ClaudeSetupError.conflict("\(url.lastPathComponent) is missing, unreadable, or too large; it was not changed.")
         }
         try? handle.close()

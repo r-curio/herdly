@@ -102,7 +102,7 @@ Connecting is explicit and previewed. Do it in the [onboarding window](#first-la
 - adds to `~/.codex/config.toml` exactly three kinds of line: `hooks = true` under `[features]`, `terminal_title = ["session-id"]` under `[tui]`, and one `trusted_hash = "sha256:…"` per installed handler under `[hooks.state."<hooks.json path>:<event>:<group>:<handler>"]`;
 - backs up the original `config.toml`, `hooks.json` and any previous helper under `~/Library/Application Support/Herdly/backups/<uuid>/`.
 
-Nothing else in `~/.codex` is touched: approval policy, sandbox settings, model, profiles and every other table stay as they were, and the preview shows every line before it is written. If Codex already has hooks disabled, a different `tui.terminal_title`, or a second Herdly install, Herdly reports a conflict and writes nothing.
+Nothing else in `~/.codex` is touched: approval policy, sandbox settings, model, profiles and every other table stay as they were, and the preview shows every line before it is written. If Codex already has hooks disabled, a different `tui.terminal_title`, or a second Herdly install, Herdly reports a conflict and writes nothing. It also writes nothing when `config.toml` or `hooks.json` is half-written, is a symbolic link, or uses a form Herdly can't edit safely, and says which file. A symbolic link to the whole `~/.codex` folder is fine.
 
 Herdly keeps its installed helper in step with the running app. At launch and on each setup refresh, when the bundled helper passes its self-test and differs from the installed one, Herdly replaces the installed helper (mode 755, renamed into place) and updates its record in `install.json`, but only while the installed file is still exactly the one Herdly recorded. It never edits `config.toml` or `hooks.json` to do this. A helper that someone else changed is left alone and reported as a conflict. Hooks already running finish with the old helper; the next hook invocation uses the new one. The same applies to each configured Claude root's helper.
 
@@ -116,7 +116,7 @@ Claude has its own switch in the [onboarding window](#first-launch), which sets 
 
 Configure Claude adds only Herdly's exact hook entries to that root's `settings.json`, plus `env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` when the installed Ghostty cannot report terminal ttys (before 1.4; see [Claude setup](claude-setup.md)), then installs the packaged helper under Herdly's Application Support directory. The `SessionStart` entry emits the full-session-ID Ghostty title through Claude's JSON `terminalSequence`, and `SessionEnd` requests a reset. Existing Claude sessions are not restarted; the row reads **Restart required** with "Run `claude` in a new terminal tab to finish setup" until a session sends an event from that root. A new session does so at once; a terminal session that was already open does so at its next prompt, with no restart. With Ghostty before 1.4, exact Open still needs a new session. Ghostty Automation readiness remains separate from this connection state.
 
-The Claude usage bridge is part of every setup and has no switch of its own (#481). It is listed in the same preview; setup runs a bounded cancellation and descendant-exit probe before composing an existing `statusLine`; an incompatible command is left byte-identical, and the core hooks remain independent. The bridge records only sanitized five-hour and seven-day subscription windows for the selected root and is removed with the rest of the setup by the same reversible flow; see [Claude usage](claude-usage.md). Known managed policy, malformed files, duplicate installs, and changed owned values are reported without writing. The setup snapshot has no project context and cannot resolve arbitrary project or command-line `--settings` precedence, so the preview warns that arbitrary future overrides may win and connection still requires a fresh exact-root SessionStart. Ghostty title application, clean SessionEnd reset, and the live old-session restart-required observation remain deferred operator checks; abrupt-exit restoration remains an unproven operator limitation without a launcher.
+The Claude usage bridge is part of every setup and has no switch of its own (#481). It is listed in the same preview; setup runs a bounded cancellation and descendant-exit probe before composing an existing `statusLine`; an incompatible command is left byte-identical, and the core hooks remain independent. The bridge records only sanitized five-hour and seven-day subscription windows for the selected root and is removed with the rest of the setup by the same reversible flow; see [Claude usage](claude-usage.md). Known managed policy, malformed files, a `settings.json` that is a symbolic link, duplicate installs, and changed owned values are reported without writing. The setup snapshot has no project context and cannot resolve arbitrary project or command-line `--settings` precedence, so the preview warns that arbitrary future overrides may win and connection still requires a fresh exact-root SessionStart. Ghostty title application, clean SessionEnd reset, and the live old-session restart-required observation remain deferred operator checks; abrupt-exit restoration remains an unproven operator limitation without a launcher.
 
 ### Update an outdated agent
 
@@ -162,6 +162,13 @@ In **Settings → General**, choose **Uninstall…** at the bottom and confirm. 
 
 Dragging `Herdly.app` to the Trash removes only the app. The agents keep running Herdly's helper, and a reinstall skips onboarding.
 
+### If you deleted Herdly without disconnecting
+
+Codex and Claude Code keep working either way, and ask for approvals in their own prompts ([what was observed](evidence/deleted-without-disconnecting.md)).
+
+- **You deleted only the app.** No errors appear, but Codex's approval prompts come at least five seconds late. Install Herdly again and choose **Uninstall…**.
+- **You also deleted `~/Library/Application Support/Herdly`.** Both agents report a failed hook each time one runs, and a Claude status line you had before Herdly no longer shows. Remove the entries [by hand](#recovery-when-undo-setup-is-unavailable). Installing Herdly again doesn't remove them, because the record of what it added is gone.
+
 ### Uninstall by hand
 
 Use these steps when the button isn't available, such as in an older version:
@@ -172,16 +179,25 @@ Use these steps when the button isn't available, such as in an older version:
 4. Delete `Herdly.app`.
 5. Optionally remove the remaining local state: `~/Library/Application Support/Herdly` (the snapshot of dismissals and any remaining Claude records), `~/Library/Preferences/dev.rcurio.herdly.plist`, and, if phone alerts were ever turned on, the `dev.rcurio.herdly.phone-alerts` item in Keychain Access. None of these affects Codex or Claude Code or controls the login item.
 
-Uninstalling in this order leaves Codex exactly as it was before Connect and removes Herdly's login-item registration. Deleting the app first is safe for Codex too: the hooks then point at a helper that still exists in Application Support, or, if that was also deleted, at a missing command, and Codex reports a failed hook without blocking; but the config lines remain until removed by hand as below. A stale Herdly entry can also remain in Login Items until you remove it in System Settings.
+Uninstalling in this order leaves Codex exactly as it was before Connect and removes Herdly's login-item registration. If you deleted the app first, see [above](#if-you-deleted-herdly-without-disconnecting). A stale Herdly entry can also remain in Login Items until you remove it in System Settings.
 
 ### Recovery when Undo setup is unavailable
 
-If Herdly cannot run, `install.json` is gone, or Undo setup reports a conflict, the additions are all visible and removable by hand. Quit Codex sessions first, keep a copy of both files, then:
+If Herdly cannot run, `install.json` is gone, or Undo setup reports a conflict, the additions are all visible and removable by hand. If the message says the setup record has a format this version doesn't know, a newer Herdly wrote it: update Herdly instead. Otherwise quit the agent's sessions and keep a copy of each file first.
+
+For Codex:
 
 1. In `~/.codex/hooks.json`, remove every command entry whose `command` contains `Application Support/Herdly/HerdlyHook`. Leave hooks from anything else in place.
 2. In `~/.codex/config.toml`, remove each `[hooks.state."…"]` table whose key names one of the hooks removed above, the `terminal_title = ["session-id"]` line under `[tui]` if it was Herdly's (an empty `[tui]` table can go too), and `hooks = true` under `[features]` only if nothing else needs hooks.
 3. The originals Herdly saved are under `~/Library/Application Support/Herdly/backups/<uuid>/` as `config.toml` and `hooks.json`; copying them back is only correct if Codex has not rewritten those files since Connect, which Codex desktop does on its own, so prefer removing the lines.
-4. Delete `~/Library/Application Support/Herdly`.
+
+For Claude Code, in `~/.claude/settings.json` and the `settings.json` of any other folder you connected:
+
+1. Under `hooks`, remove every entry whose `command` contains `Application Support/Herdly/` and `HerdlyHook`. Leave hooks from anything else in place.
+2. If the `statusLine` command contains `HerdlyHook`, your own command is the quoted text after `--existing-command`: put it back as the `command`, with each `'\\''` in it written as `'`. If that text is only `:`, you had no status line, so remove `statusLine`.
+3. Remove `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` from `env` if it was Herdly's.
+
+When every agent is done, delete `~/Library/Application Support/Herdly`.
 
 Herdly's status check reads these same files, so a reinstall afterwards starts from a clean preview.
 
