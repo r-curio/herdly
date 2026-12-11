@@ -184,6 +184,11 @@ extension Companion {
     private func removeStoredState() {
         Uninstaller.removeSupport(setupRoots.helperDirectory)
         guard let identifier = Bundle.main.bundleIdentifier else { return }
+        // What Sparkle and the system keep for update checks; nothing of the user's is in them.
+        for folder in ["Caches", "HTTPStorages"] {
+            try? FileManager.default.removeItem(at: FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/\(folder)/\(identifier)", isDirectory: true))
+        }
         UserDefaults.standard.removePersistentDomain(forName: identifier)
         UserDefaults.standard.synchronize()
     }

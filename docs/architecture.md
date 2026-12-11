@@ -29,6 +29,8 @@ The hook helper and the app never share a socket: the helper writes hook records
 
 Launch-at-login registration is a macOS app responsibility. The app maps `SMAppService.mainApp.status` into platform-neutral presentation state in HerdlyCore, but ServiceManagement registration and System Settings navigation stay in HerdlyApp. No duplicate enabled preference, login helper, or launch-agent plist is introduced.
 
+Herdly's own updates use Sparkle, the only third-party dependency ([ADR 0029](adr/0029-update-herdly-through-sparkle.md)). `UpdatePolicy` in HerdlyCore decides whether a copy may update; only `AppUpdater` in HerdlyApp touches Sparkle. `DiagnosticLog` in HerdlyCore defines every line the local diagnostics can hold.
+
 ## Model the identities separately
 
 - Session identifies the ongoing conversation, qualified by its local runtime if needed. A project directory or title is not a unique session ID.

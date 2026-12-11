@@ -45,14 +45,18 @@ final class FeedbackForm: ObservableObject {
     /// Why the last screenshot was turned away, shown beside the Screenshots label.
     @Published private(set) var attachmentNote: String?
     @Published var showDetails = false
+    @Published var showDiagnostics = false
 
     let details: FeedbackAppDetails
+    /// Read once when the window opens, so the lines shown are the lines sent.
+    let diagnostics: [String]
     private let endpoint: URL
     private let transport: any FeedbackTransport
 
-    init(details: FeedbackAppDetails, endpoint: URL = FeedbackRelay.endpoint,
+    init(details: FeedbackAppDetails, diagnostics: [String] = [], endpoint: URL = FeedbackRelay.endpoint,
          transport: any FeedbackTransport = URLSessionFeedbackTransport()) {
         self.details = details
+        self.diagnostics = diagnostics
         self.endpoint = endpoint
         self.transport = transport
     }
@@ -85,7 +89,7 @@ final class FeedbackForm: ObservableObject {
 
     func send() async {
         guard canSend,
-              let request = FeedbackRelay.request(draft: draft, details: details, endpoint: endpoint) else { return }
+              let request = FeedbackRelay.request(draft: draft, details: details, diagnostics: diagnostics, endpoint: endpoint) else { return }
         phase = .sending
         problem = nil
         let outcome: FeedbackSendOutcome
@@ -110,9 +114,11 @@ final class FeedbackForm: ObservableObject {
 final class FeedbackWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let makeDetails: () -> FeedbackAppDetails
+    private let makeDiagnostics: () -> [String]
 
-    init(details: @escaping () -> FeedbackAppDetails) {
+    init(details: @escaping () -> FeedbackAppDetails, diagnostics: @escaping () -> [String]) {
         makeDetails = details
+        makeDiagnostics = diagnostics
     }
 
     /// Brings the open window forward, keeping its draft; otherwise opens a fresh one.
@@ -122,7 +128,7 @@ final class FeedbackWindowController: NSObject, NSWindowDelegate {
             NSApplication.shared.activate(ignoringOtherApps: true)
             return
         }
-        let form = FeedbackForm(details: makeDetails())
+        let form = FeedbackForm(details: makeDetails(), diagnostics: makeDiagnostics())
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 640),
                               styleMask: [.titled, .closable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -232,7 +238,16 @@ private struct FeedbackFormView: View {
                         .strokeBorder(descriptionFocused ? Color.accentColor.opacity(0.8) : FeedbackStyle.hairline))
                 }
                 FeedbackScreenshots(form: form)
-                FeedbackDetailsCard(form: form)
+                FeedbackIncludeCard(title: "Include app details",
+                                    summary: "Version, macOS, and which agents and terminals are connected. Never your prompts or code.",
+                                    subject: "app details", lines: form.details.lines,
+                                    included: $form.draft.includeDetails, shown: $form.showDetails)
+                FeedbackIncludeCard(title: "Include diagnostics",
+                                    summary: "Herdly's recent events and errors. Never your prompts, commands or file paths.",
+                                    subject: "diagnostics",
+                                    lines: form.diagnostics.isEmpty ? ["Nothing recorded yet."] : form.diagnostics,
+                                    included: $form.draft.includeDiagnostics, shown: $form.showDiagnostics)
+                    .disabled(form.diagnostics.isEmpty)
             }
             .labelsHidden()
             .padding(.horizontal, 24)
@@ -435,28 +450,38 @@ private struct FeedbackScreenshots: View {
     }
 }
 
-private struct FeedbackDetailsCard: View {
-    @ObservedObject var form: FeedbackForm
+/// A switch for something extra to send, with a link that shows its exact lines.
+private struct FeedbackIncludeCard: View {
+    let title: String
+    let summary: String
+    /// Names the lines to VoiceOver.
+    let subject: String
+    let lines: [String]
+    @Binding var included: Bool
+    @Binding var shown: Bool
+
+    /// About eight lines; a longer log scrolls inside its box.
+    private static let maximumLinesShown = 8
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Include app details").font(.system(size: 13))
+                    Text(title).font(.system(size: 13))
                     HStack(spacing: 0) {
-                        Text("Version, macOS, and which agents and terminals are connected. Never your prompts or code. ")
+                        Text(summary + " ")
                             .foregroundStyle(.secondary)
-                        + Text(form.showDetails ? "Hide details" : "Show what's sent")
+                        + Text(shown ? "Hide details" : "Show what's sent")
                             .foregroundStyle(Color.accentColor)
                     }
                     .font(.system(size: 11))
                     .fixedSize(horizontal: false, vertical: true)
-                    .onTapGesture { form.showDetails.toggle() }
+                    .onTapGesture { shown.toggle() }
                     .accessibilityAddTraits(.isButton)
-                    .accessibilityHint(form.showDetails ? "Hides the app details" : "Shows exactly what is sent")
+                    .accessibilityHint(shown ? "Hides the \(subject)" : "Shows exactly what is sent")
                 }
                 Spacer(minLength: 0)
-                Toggle("Include app details", isOn: $form.draft.includeDetails)
+                Toggle(title, isOn: $included)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
                     .labelsHidden()
@@ -465,18 +490,28 @@ private struct FeedbackDetailsCard: View {
             .padding(.vertical, 10)
             .background(FeedbackStyle.fieldFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
-            if form.showDetails {
-                Text(form.details.text)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(FeedbackStyle.hairline))
+            if shown {
+                Group {
+                    if lines.count > Self.maximumLinesShown {
+                        ScrollView { text }.frame(height: 130).defaultScrollAnchor(.bottom)
+                    } else {
+                        text
+                    }
+                }
+                .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(FeedbackStyle.hairline))
             }
         }
+    }
+
+    private var text: some View {
+        Text(lines.joined(separator: "\n"))
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
     }
 }
 
@@ -495,7 +530,8 @@ private struct FeedbackSentView: View {
         let shots = draft.attachments.count
         if shots > 0 { extras.append(shots == 1 ? "1 screenshot" : "\(shots) screenshots") }
         if draft.includeDetails { extras.append("app details") }
-        let with = extras.isEmpty ? "" : ", with " + extras.joined(separator: " and ")
+        if draft.includeDiagnostics { extras.append("diagnostics") }
+        let with = extras.isEmpty ? "" : ", with " + extras.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
         return "Your \(kind)\(about) is on its way\(with)."
     }
 

@@ -37,6 +37,8 @@ The notch stays visible in every app, including Codex itself. Desktop completion
 - [Desktop read state](docs/desktop-read-state.md)
 - [User-input requests](docs/user-input-requests.md)
 - [Install, permissions, and removal](docs/install.md)
+- [Changelog](CHANGELOG.md)
+- [Releasing](docs/releasing.md)
 - [MVP acceptance record and operator checklist](docs/mvp-acceptance.md)
 - [MVP implementation issues](https://github.com/r-curio/herdly/issues?q=is%3Aissue+label%3Amvp)
 

@@ -45,11 +45,22 @@ for font in JetBrainsMono-Regular.ttf JetBrainsMono-SemiBold.ttf OFL.txt; do
         || [ -f "$app/Contents/Resources/Herdly_HerdlyApp.bundle/Contents/Resources/Fonts/$font" ] \
         || fail "missing question font resource $font"
 done
+sparkle="$app/Contents/Frameworks/Sparkle.framework"
+for f in Versions/B/Sparkle Versions/B/Autoupdate Versions/B/Updater.app/Contents/MacOS/Updater; do
+    [ -x "$sparkle/$f" ] || fail "missing Sparkle.framework/$f"
+done
+[ -f "$app/Contents/Resources/Sparkle-LICENSE.txt" ] || fail "missing Sparkle's license"
+otool -l "$app/Contents/MacOS/Herdly" | grep -Fq '@executable_path/../Frameworks' || fail "Herdly can't find its Frameworks folder"
+if otool -L "$app/Contents/Helpers/HerdlyHook" | grep -q Sparkle; then fail "HerdlyHook must not link Sparkle"; fi
+feed=$(plutil -extract SUFeedURL raw "$app/Contents/Info.plist" 2>/dev/null) || feed=""
+# A published copy with no feed could never be updated.
+if [ -n "$notary_profile" ] && [ -z "$feed" ]; then fail "a notarized build needs an update feed: set HERDLY_FEED_URL"; fi
 "$app/Contents/Helpers/HerdlyHook" --self-test || fail "HerdlyHook --self-test failed"
 
-# 3. Sign. The helper is signed first so the app's nested-code seal covers it.
+# 3. Sign. Sparkle and the helper are signed first so the app's nested-code seal covers them.
 if [ -n "$identity" ]; then
     security find-identity -v -p codesigning | grep -Fq "$identity" || fail "signing identity not found in the keychain: $identity"
+    sh scripts/embed-sparkle.sh sign "$app" "$identity"
     codesign --force --timestamp --options runtime --sign "$identity" "$app/Contents/Helpers/HerdlyHook"
     codesign --force --timestamp --options runtime --entitlements "$entitlements" --sign "$identity" "$app"
     # Only a Developer ID identity produces a build other Macs can open; anything else is a
@@ -59,6 +70,7 @@ if [ -n "$identity" ]; then
         *) label=dev-signed; signing="development-identity" ;;
     esac
 else
+    sh scripts/embed-sparkle.sh sign "$app"
     codesign --force --sign - "$app/Contents/Helpers/HerdlyHook"
     codesign --force --sign - "$app"
     label=unsigned-dev
@@ -107,6 +119,7 @@ helper_sha=$(shasum -a 256 "$app/Contents/Helpers/HerdlyHook" | cut -d' ' -f1)
 swift_version=$(swift --version 2>&1 | head -n 1)
 macos_version=$(sw_vers -productVersion)
 xcode_version=$(xcodebuild -version 2>/dev/null | tr '\n' ' ' | sed 's/ *$//' || echo unknown)
+sparkle_version=$(plutil -extract CFBundleShortVersionString raw "$sparkle/Versions/B/Resources/Info.plist")
 built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 cat > "$dist/$name.manifest.json" <<JSON
@@ -123,6 +136,8 @@ cat > "$dist/$name.manifest.json" <<JSON
   "signing": "$signing",
   "signing_identity": "$(printf '%s' "$identity" | sed 's/"/\\"/g')",
   "notarized": $notarized,
+  "update_feed": "$feed",
+  "sparkle": "$sparkle_version",
   "gatekeeper_assessment": "$gatekeeper",
   "bundle_identifier": "dev.rcurio.herdly",
   "minimum_macos": "14.0",

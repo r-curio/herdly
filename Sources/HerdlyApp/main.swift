@@ -896,7 +896,14 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     private var notificationPauseEnd: Timer?
     private var panel: NotchPanel!
     private(set) var controls: NSWindow?
-    private lazy var feedback = FeedbackWindowController { [unowned self] in self.feedbackAppDetails() }
+    private lazy var feedback = FeedbackWindowController(
+        details: { [unowned self] in self.feedbackAppDetails() },
+        diagnostics: { [unowned self] in self.diagnostics.log.lines() })
+    let diagnostics = DiagnosticsRecorder()
+    private(set) lazy var updater = AppUpdater(record: { [unowned self] in self.diagnostics.record($0) },
+                                               mayUpdate: { [unowned self] in !self.uninstalling })
+    private var updateItem: NSMenuItem!
+    private var updateItemChanges: AnyCancellable?
     private var controlsAnimationGeneration = 0
     private var controlsAnimatingOut = false
     private var controlsRestingFrame: NSRect?
@@ -989,7 +996,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
         let heading = NSMenuItem(title: "Herdly", action: nil, keyEquivalent: "")
         menu.addItem(heading)
         // Settings, then the notch items, then Send Feedback and Quit, each in its own group
-        // (Paper "Send feedback (2026-11-24)", frame 01).
+        // (Paper "Send feedback (2026-11-24)", frame 01). Check for Updates joins Send Feedback's group
+        // in a build that can update (#424).
         for (title, action, key) in [("Settings", #selector(showControls), ""),
                                      ("Mute sound", #selector(toggleMute), ""),
                                      ("Send Feedback", #selector(showFeedback), ""),
@@ -1011,6 +1019,10 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
             resume: { [weak self] in self?.resumeNotifications() })
         menu.insertItem(notificationPauseMenu.item, at: menu.index(of: displayItem) + 1)
         menu.delegate = notificationPauseMenu
+        updateItem = NSMenuItem(title: UpdatePresentation.menuTitle(found: nil), action: #selector(checkForUpdates), keyEquivalent: "")
+        updateItem.target = self
+        updateItem.isHidden = true
+        menu.insertItem(updateItem, at: menu.indexOfItem(withTitle: "Send Feedback"))
         status.menu = menu
         // Re-arms the end of a pause restored from the last launch.
         setNotificationPause(notificationPause)
@@ -1116,12 +1128,14 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
             // The title follows the selected pane (DESIGN.md, Settings Window) and starts as "Herdly".
             precondition(controls?.title.isEmpty == false && controls?.styleMask.contains(.resizable) == true)
             precondition(controls?.frame.width ?? 0 >= 720 && controls?.frame.height ?? 0 >= 540)
-            precondition(status.button?.image?.isTemplate == true && status.menu?.items.count == 9)
+            precondition(status.button?.image?.isTemplate == true && status.menu?.items.count == 10)
             // Paper "Send feedback (2026-11-24)", frame 01: Settings first, Send Feedback in its own
             // group before Quit.
             precondition(status.menu?.items.map(\.title) == [
                 "Herdly", "Settings", "Show notch on", notificationPauseMenu.item.title, "Mute sound",
-                "", "Send Feedback", "", "Quit Herdly"])
+                "", "Check for Updates", "Send Feedback", "", "Quit Herdly"])
+            // A smoke test never updates, whatever the build.
+            precondition(updateItem.isHidden && !updater.isOn)
             precondition(status.menu?.item(withTitle: "Settings")?.keyEquivalent.isEmpty == true)
             precondition(status.menu?.item(withTitle: "Show notch on")?.submenu === notchDisplayMenu.menu)
             // "Pause notifications" sits right after "Show notch on", holding the three durations
@@ -1158,8 +1172,30 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
         if CommandLine.arguments.contains("--preview-feedback") { showFeedback() }
         writePlacementProbeAndQuitIfRequested()
         printSetupProbeAndQuitIfRequested()
+        startDiagnostics()
         startGhosttyControls()
+        startUpdates()
     }
+
+    private func startDiagnostics() {
+        guard interactiveLaunch else { return }
+        let info = Bundle.main.infoDictionary
+        diagnostics.start(file: Companion.snapshotURL.deletingLastPathComponent().appendingPathComponent("diagnostics.json"),
+                          version: info?["CFBundleShortVersionString"] as? String, build: info?["CFBundleVersion"] as? String)
+        diagnostics.observe(self)
+    }
+
+    private func startUpdates() {
+        updateItemChanges = updater.$controller.combineLatest(updater.$found).sink { [weak self] controller, found in
+            self?.updateItem.isHidden = controller == nil
+            self?.updateItem.title = UpdatePresentation.menuTitle(found: found)
+        }
+        Task { @MainActor in await updater.start(interactive: interactiveLaunch) }
+    }
+
+    @objc func checkForUpdates() { updater.check() }
+
+    func applicationWillTerminate(_ notification: Notification) { diagnostics.record(.quit) }
 
     /// A launch that is neither a preview nor a probe.
     var interactiveLaunch: Bool {
@@ -2900,6 +2936,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
         removingFiles = true
         claudeLimits.stop()
         codexLimits.stop()
+        diagnostics.stop()
         timer?.invalidate()
         panel.orderOut(nil)
         onboarding?.close()

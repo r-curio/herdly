@@ -379,7 +379,7 @@ Agreed with the user on 2026-11-25 ([#481](https://github.com/r-curio/herdly/iss
 Agreed with the user on 2026-12-10 ([#527](https://github.com/r-curio/herdly/issues/527)). **Uninstall…** is the last row of Settings › General. It asks first, and Cancel changes nothing. Then, in order:
 
 1. **Agents.** Herdly runs Undo Setup for Codex and for every Claude folder it has an install record for, including one taken off the Settings list. An agent folder or file that was deleted is passed over; one that can't be reached, such as on a drive that isn't connected, is not. Before the first undo, Herdly looks for its hooks in an agent's file with no record of them. If it finds any, an install record can't be read, or an agent can't be reached or disconnected, the uninstall stops: an alert names the agent and the reason, and Herdly keeps its app, settings, remaining install records and backups. Agents already disconnected stay disconnected, and Uninstall… can be tried again. The notch keeps working during this step and while that alert is open. No agent can be set up once the uninstall has started, unless it stops.
-2. **Herdly's own things.** Launch at login, the accounts signed in to under Usage (signed out), the support folder, the phone-alert Keychain item, its Automation permissions, the app (to the Trash) and its preferences. A failure here doesn't stop the rest; an alert lists what to remove by hand. Resetting the permissions is best effort and isn't reported.
+2. **Herdly's own things.** Launch at login, the accounts signed in to under Usage (signed out), the support folder, update caches, the phone-alert Keychain item, its Automation permissions, the app (to the Trash) and its preferences. A failure here doesn't stop the rest; an alert lists what to remove by hand. Resetting the permissions is best effort and isn't reported.
 3. Herdly quits. The next install starts with [onboarding](#first-launch).
 
 Uninstalling never allows, denies or answers anything: a live request goes back to its agent with no decision. Dragging the app to the Trash still removes only the app; cleaning up after that is out of scope.
@@ -465,6 +465,14 @@ Every action whose own route still works stays on the card while Open or typed i
 ## Agreed feedback
 
 Agreed with the user on 2026-11-24 (Paper "Herdly Settings", page "Send feedback (2026-11-24)"). The menu bar item's "Show Herdly controls" is now "Settings", and "Send Feedback" opens a small form: a kind, the part of Herdly it is about, a description, up to five screenshots (20 MB in all), and an "Include app details" switch that shows exactly what it adds. Notes are anonymous: there is no reply address. Send posts the note to the feedback relay ([runbook](feedback-relay.md)), which emails it to the maintainer; the app holds no mail credentials. Nothing is sent without the user pressing Send, a failed send keeps the note, and the relay accepts five notes an hour from one network. Later the same day the user dropped the ellipses from both titles and the ⌘, shortcut from Settings.
+
+Agreed on 2026-12-10 ([#424](https://github.com/r-curio/herdly/issues/424)): a second switch, **Include diagnostics**, is off for every new note. It adds Herdly's recent events: when it opened and quit, each agent's connection state, terminals turned on or off, and update checks. "Show what's sent" shows the exact lines before they go. The log can hold only fixed words, times, version numbers and Sparkle's error numbers, so prompts, commands, paths and session names can't get in; Claude folders are numbered, not named. It stays on the Mac, at most 200 events from the last 7 days.
+
+## Agreed updates
+
+Agreed with the user on 2026-12-10 ([#424](https://github.com/r-curio/herdly/issues/424), [ADR 0029](adr/0029-update-herdly-through-sparkle.md)). A notarized Herdly checks for a new version once a day, from the first launch. Settings › General › Updates turns the daily check off and has **Check Now**; the menu has **Check for Updates**. When a daily check finds a version, no window opens: the menu item reads "Update to 0.1.1" and Settings says it is available. Choosing either opens Sparkle's window with the release notes. Nothing is downloaded or installed until the user chooses Install there.
+
+An update replaces only the app. Agent settings change only through the existing helper refresh, the always-on Claude features, and previewed setup. Any other build never checks and shows neither the menu item nor the Updates card.
 
 ## Integration findings
 
