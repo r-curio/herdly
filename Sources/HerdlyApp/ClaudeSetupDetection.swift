@@ -92,8 +92,9 @@ enum ClaudeSetupDetection {
         let inventoryUnavailable = activeSessionStatus.isUnavailable
         let settings = boundedRegularData(at: roots.settingsURL) ?? Data("{}".utf8)
         let setupPolicy = policy(for: root, titleSettingRequired: titleRequired)
+        let refusal = SetupFileRefusal.reason(at: roots.settingsURL)
         let plannerPlan: ClaudeSetupPlan?
-        if settingsExists && boundedRegularData(at: roots.settingsURL) == nil {
+        if refusal != nil || settingsExists && boundedRegularData(at: roots.settingsURL) == nil {
             plannerPlan = nil
         } else if installRecordExists && !installRecordPresent {
             plannerPlan = nil
@@ -116,7 +117,9 @@ enum ClaudeSetupDetection {
             plan = plannerPlan
         }
         let status: ClaudeConnectionStatus
-        if settingsExists && boundedRegularData(at: roots.settingsURL) == nil {
+        if let refusal {
+            status = .malformed(refusal)
+        } else if settingsExists && boundedRegularData(at: roots.settingsURL) == nil {
             status = .malformed("Claude settings.json is unreadable or too large; Herdly will not change it.")
         } else if installRecordExists && !installRecordPresent {
             status = ClaudeSetupInstaller().status(roots: roots, capabilities: capabilities,
@@ -287,7 +290,7 @@ enum ClaudeSetupDetection {
               (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil,
               (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true,
               let handle = try? FileHandle(forReadingFrom: url),
-              let data = try? handle.read(upToCount: maximum + 1) else { return nil }
+              let data = try? handle.read(upToCount: maximum + 1) ?? Data() else { return nil }
         try? handle.close()
         return data.count <= maximum ? data : nil
     }

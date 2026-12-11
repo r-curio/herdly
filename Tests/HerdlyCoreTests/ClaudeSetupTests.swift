@@ -845,3 +845,204 @@ private func withTemporaryDirectory(_ body: (URL) throws -> Void) throws {
     let written = try JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any]
     #expect(written?["theme"] as? String == "dark")
 }
+
+// MARK: - Configurations Herdly did not write (#422)
+
+private struct ForeignClaude {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("herdly-foreign-claude-" + UUID().uuidString)
+    let roots: ClaudeSetupRoots
+    let installer = ClaudeSetupInstaller()
+
+    init(_ settings: String) throws {
+        roots = HerdlyCoreTests.roots(in: directory)
+        try FileManager.default.createDirectory(at: roots.configDirectory, withIntermediateDirectories: true)
+        try Data(settings.utf8).write(to: roots.settingsURL)
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: directory) }
+    var settings: String { get throws { String(decoding: try Data(contentsOf: roots.settingsURL), as: UTF8.self) } }
+
+    /// Title and usage both on, so every member Herdly can write is written. No status line is run.
+    func plan() throws -> ClaudeSetupPlan {
+        ClaudeSetupPlanner.plan(capabilities: capabilities, settings: try Data(contentsOf: roots.settingsURL),
+                                helperPath: roots.helperURL, eventsPath: roots.eventsDirectory, sourceScope: roots.configDirectory,
+                                usageEnabled: true,
+                                installRecordPresent: FileManager.default.fileExists(atPath: roots.stateURL.path),
+                                statusLineCompatible: true)
+    }
+
+    @discardableResult func install(_ plan: ClaudeSetupPlan? = nil) throws -> ClaudeConnectionStatus {
+        try installer.install(plan ?? self.plan(), roots: roots, helper: Data("helper".utf8), capabilities: capabilities)
+    }
+
+    func files() throws -> [String: Data] {
+        var result: [String: Data] = [:]
+        for path in try FileManager.default.subpathsOfDirectory(atPath: directory.path) {
+            let full = directory.appendingPathComponent(path).path
+            if let link = try? FileManager.default.destinationOfSymbolicLink(atPath: full) { result[path] = Data("-> \(link)".utf8) }
+            else { result[path] = FileManager.default.contents(atPath: full) ?? Data() }
+        }
+        return result
+    }
+
+    func editRecord(_ edit: (inout [String: Any]) -> Void) throws {
+        var record = try settingsObject(Data(contentsOf: roots.stateURL))
+        edit(&record)
+        try JSONSerialization.data(withJSONObject: record).write(to: roots.stateURL)
+    }
+}
+
+@Test(arguments: [
+    // An existing status line, with its own extra keys.
+    #"{"statusLine":{"padding":2,"command":"echo 'it''s' \"mine\"","type":"command"},"model":"opus"}"#,
+    // The title setting Herdly needs, already there.
+    #"{"env":{"B":"2","CLAUDE_CODE_DISABLE_TERMINAL_TITLE":"1","A":"1"}}"#,
+    // Unusual key order, spacing, escapes and line endings, with Herdly's members first, last and between.
+    "{\r\n\t\"statusLine\" : { \"type\":\"command\", \"command\":\"s\" },\r\n\t\"zeta\" : [ 1.50, \"\\u00e9\\/\" ],\r\n\t\"hooks\" : { \"Stop\" : [ { \"hooks\" : [ { \"timeout\" : 4, \"command\" : \"/keep\", \"type\" : \"command\" } ], \"matcher\" : \"\" } ] },\r\n\t\"alpha\" : null,\r\n\t\"env\" : { \"Z\" : \"z\", \"A\" : \"a\" }\r\n}\r\n"
+])
+func claudeSetupKeepsForeignSettingsThroughInstallReinstallAndRemoval(original: String) throws {
+    let claude = try ForeignClaude(original)
+    defer { claude.remove() }
+    #expect(try claude.install().isAwaitingRestart)
+    let installed = try claude.settings
+    if original.contains("zeta") { #expect(installed.contains("\"zeta\" : [ 1.50, \"\\u00e9\\/\" ],\r\n")) }
+
+    #expect(try !claude.plan().requiresConfigure)
+    try claude.install()
+    #expect(try claude.settings == installed)
+
+    // Removal after someone else's edit keeps everything but Herdly's entries.
+    let close = try #require(installed.lastIndex(of: "}"))
+    try Data((installed[..<close] + ",\"later\":true" + installed[close...]).utf8).write(to: claude.roots.settingsURL)
+    #expect(try claude.installer.undo(roots: claude.roots) == .notConfigured)
+    var expected = try settingsObject(Data(original.utf8))
+    expected["later"] = true
+    #expect(NSDictionary(dictionary: try settingsObject(Data(claude.settings.utf8))) == NSDictionary(dictionary: expected))
+
+    // Removal of untouched settings restores them byte for byte.
+    try Data(original.utf8).write(to: claude.roots.settingsURL)
+    try claude.install()
+    #expect(try claude.installer.undo(roots: claude.roots) == .notConfigured)
+    #expect(try claude.settings == original)
+}
+
+@Test(arguments: [
+    #"{"env":{"CLAUDE_CODE_DISABLE_TERMINAL_TITLE":"0"}}"#,
+    "// mine\n{\"model\":\"opus\"}", "{\"model\":\"opus\" /* mine */}",
+    "", "{\"model\":\"op", "{\"hooks\":{\"Stop\":[]}", "{\"hooks\":{},\"hooks\":{}}"
+])
+func claudeSetupRefusesSettingsItCannotEditAndWritesNothing(original: String) throws {
+    let claude = try ForeignClaude(original)
+    defer { claude.remove() }
+    let before = try claude.files()
+    let plan = try claude.plan()
+    #expect(plan.status != .ready && !plan.requiresConfigure)
+    #expect(throws: ClaudeSetupError.self) { try claude.install(plan) }
+    #expect(try claude.files() == before)
+}
+
+@Test func claudeRemovalAndReinstallLeaveHalfWrittenSettingsAlone() throws {
+    let claude = try ForeignClaude(#"{"model":"opus"}"#)
+    defer { claude.remove() }
+    try claude.install()
+    let installed = try claude.settings
+    for partial in ["", String(installed.prefix(installed.count / 2)), String(installed.dropLast()), "// mine\n" + installed] {
+        try Data(partial.utf8).write(to: claude.roots.settingsURL)
+        let before = try claude.files()
+        #expect(throws: ClaudeSetupError.conflict("Claude settings.json is missing or unreadable; undo made no changes.")) {
+            try claude.installer.undo(roots: claude.roots)
+        }
+        #expect(throws: ClaudeSetupError.self) { try claude.install() }
+        #expect(try claude.files() == before)
+    }
+}
+
+@Test(arguments: [true, false])
+func claudeSetupRefusesSymlinkedSettingsAndSaysSo(targetExists: Bool) throws {
+    let claude = try ForeignClaude(#"{"model":"opus"}"#)
+    defer { claude.remove() }
+    let manager = FileManager.default
+    let file = claude.roots.settingsURL, target = claude.directory.appendingPathComponent("dotfiles.json")
+    let reason = "settings.json is a symbolic link, which Herdly doesn't edit; it was not changed."
+    func link() throws {
+        try manager.moveItem(at: file, to: target)
+        try manager.createSymbolicLink(at: file, withDestinationURL: target)
+        if !targetExists { try manager.removeItem(at: target) }
+    }
+
+    let plan = try claude.plan()
+    // What a preview makes of a link to nothing: no settings file yet.
+    let empty = ClaudeSetupPlanner.plan(capabilities: capabilities, settings: Data("{}".utf8), helperPath: claude.roots.helperURL,
+                                        eventsPath: claude.roots.eventsDirectory, settingsExisted: false, installRecordPresent: false)
+    try link()
+    var before = try claude.files()
+    for plan in [plan, empty] { #expect(throws: ClaudeSetupError.conflict(reason)) { try claude.install(plan) } }
+    #expect(try claude.files() == before)
+    let snapshot = ClaudeSetupDetection.setupSnapshot(root: claude.roots.configDirectory,
+                                                      applicationSupport: claude.directory.appendingPathComponent("app"),
+                                                      capabilities: capabilities, inventoryStatus: .unavailable("test"))
+    #expect(snapshot.plan == nil && snapshot.status == .malformed(reason))
+
+    // Linked after setup: re-install and removal refuse too.
+    try manager.removeItem(at: file)
+    try? manager.removeItem(at: target)
+    try Data(#"{"model":"opus"}"#.utf8).write(to: file)
+    try claude.install()
+    let again = try claude.plan()
+    try link()
+    before = try claude.files()
+    #expect(claude.installer.status(roots: claude.roots, capabilities: capabilities) == .malformed(reason))
+    #expect(throws: ClaudeSetupError.conflict(reason)) { try claude.install(again) }
+    #expect(throws: ClaudeSetupError.conflict(reason)) { try claude.installer.undo(roots: claude.roots) }
+    #expect(try claude.files() == before)
+}
+
+@Test func claudeSetupKeepsTheSettingsFileMode() throws {
+    let claude = try ForeignClaude(#"{"model":"opus"}"#)
+    defer { claude.remove() }
+    let path = claude.roots.settingsURL.path
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+    try claude.install()
+    #expect(try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int == 0o600)
+    _ = try claude.installer.undo(roots: claude.roots)
+    #expect(try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int == 0o600)
+}
+
+@Test func claudeReadsARecordFromBeforeFormatsWereNumbered() throws {
+    let original = #"{"model":"opus"}"#
+    let claude = try ForeignClaude(original)
+    defer { claude.remove() }
+    func version() throws -> Int? { try settingsObject(Data(contentsOf: claude.roots.stateURL))["formatVersion"] as? Int }
+    try claude.install()
+    #expect(try version() == 1)
+    try claude.editRecord { $0["formatVersion"] = nil }
+    #expect(claude.installer.status(roots: claude.roots, capabilities: capabilities).isAwaitingRestart)
+    #expect(try claude.installer.refreshHelper(roots: claude.roots, helper: Data("newer".utf8)) == .updated)
+    #expect(try version() == 1)
+    try claude.editRecord { $0["formatVersion"] = nil }
+    #expect(try claude.installer.undo(roots: claude.roots) == .notConfigured)
+    #expect(try claude.settings == original)
+}
+
+@Test(arguments: ["2", "0", "\"next\""], [true, false])
+func claudeChangesNothingForAnUnknownRecordFormat(version: String, sameFields: Bool) throws {
+    let claude = try ForeignClaude(#"{"model":"opus"}"#)
+    defer { claude.remove() }
+    try claude.install()
+    let plan = try claude.plan()
+    if sameFields {
+        let value = try JSONSerialization.jsonObject(with: Data(version.utf8), options: .fragmentsAllowed)
+        try claude.editRecord { $0["formatVersion"] = value }
+    } else {
+        try Data("{\"formatVersion\":\(version),\"other\":true}".utf8).write(to: claude.roots.stateURL)
+    }
+    let before = try claude.files()
+    let number = Int(version).map { " (\($0))" } ?? ""
+    let message = "Herdly's Claude setup record has a format this version of Herdly doesn't know\(number); nothing was changed. Update Herdly, then try again."
+    #expect(claude.installer.status(roots: claude.roots, capabilities: capabilities) == .conflict(message))
+    #expect(throws: ClaudeSetupError.conflict(message)) { try claude.install(plan) }
+    #expect(throws: ClaudeSetupError.conflict(message)) { try claude.installer.undo(roots: claude.roots) }
+    #expect(try claude.installer.refreshHelper(roots: claude.roots, helper: Data("newer".utf8)) == .skipped(message))
+    #expect(claude.installer.upgradeUsage(plan, roots: claude.roots, capabilities: capabilities) == .skipped)
+    #expect(try claude.files() == before)
+}

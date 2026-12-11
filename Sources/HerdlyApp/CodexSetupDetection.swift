@@ -116,8 +116,9 @@ enum CodexSetupDetection {
         let configExists = manager.fileExists(atPath: roots.configURL.path)
         let hooksExist = manager.fileExists(atPath: roots.hooksURL.path)
         let config = configData.flatMap { String(data: $0, encoding: .utf8) }
+        let refusal = SetupFileRefusal.reason(at: roots.configURL) ?? SetupFileRefusal.reason(at: roots.hooksURL)
         let plan: CodexSetupPlan?
-        if (configExists && config == nil) || (hooksExist && hooksData == nil) {
+        if refusal != nil || (configExists && config == nil) || (hooksExist && hooksData == nil) {
             plan = nil
         } else {
             plan = CodexSetupPlanner.plan(capabilities: capabilities, config: config ?? "",
@@ -125,7 +126,9 @@ enum CodexSetupDetection {
                                           eventsPath: roots.eventsDirectory, hooksPath: roots.hooksURL)
         }
         let status: CodexConnectionStatus
-        if configExists && config == nil {
+        if let refusal {
+            status = .malformed(refusal)
+        } else if configExists && config == nil {
             status = .malformed("Codex config.toml is unreadable or too large; Herdly will not change it.")
         } else if hooksExist && hooksData == nil {
             status = .malformed("Codex hooks.json is unreadable or too large; Herdly will not change it.")
@@ -142,7 +145,7 @@ enum CodexSetupDetection {
               (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil,
               (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true,
               let handle = try? FileHandle(forReadingFrom: url),
-              let data = try? handle.read(upToCount: maximum + 1) else { return nil }
+              let data = try? handle.read(upToCount: maximum + 1) ?? Data() else { return nil }
         try? handle.close()
         return data.count <= maximum ? data : nil
     }
