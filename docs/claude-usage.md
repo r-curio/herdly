@@ -85,7 +85,10 @@ the same day a sign-in in a separate folder, made in a terminal with Claude Desk
 same weekly number as Claude Desktop; without a terminal the same command gave its link and read a code from a
 pipe. A sign-in started
 from the card then finished, chose Claude Desktop's account and drew its ring, and left the terminal's login as it
-was. Not yet seen live: a renewal after the 8 hours.
+was. On 2026-12-11 Claude Code 2.1.333's `/usage` report renewed a run-out login in a test folder for another
+8 hours, at no cost and with no model call; the sign-in's own end date did not move, so it still needs signing in
+again about monthly. The installed app (0.1.0+657) then renewed its own sign-in about 12 minutes after the access
+ran out. What the ring showed during that gap was not observed.
 
 ## The status line bridge
 
