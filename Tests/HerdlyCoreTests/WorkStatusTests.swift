@@ -704,36 +704,36 @@ private extension WorkStatusReader {
     defer { try? FileManager.default.removeItem(at: folder) }
     let script = folder.appendingPathComponent("slow")
     // `exec`, so terminating the command ends the sleep too and no orphan holds a pipe other tests read.
-    try Data("#!/bin/sh\nexec sleep 5\n".utf8).write(to: script)
+    try Data("#!/bin/sh\nexec sleep \(ChildProcessTiming.outlasting)\n".utf8).write(to: script)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
     let started = Date()
     let result = ProcessWorkStatusRunner().run(WorkStatusCommand(executable: script.path, arguments: [],
                                                                  environment: [:], timeout: 0.3))
     #expect(result == .timedOut)
-    #expect(Date().timeIntervalSince(started) < 5)
+    #expect(Date().timeIntervalSince(started) < ChildProcessTiming.patience)
     #expect(ProcessWorkStatusRunner().run(WorkStatusCommand(executable: folder.appendingPathComponent("none").path,
                                                             arguments: [], environment: [:], timeout: 1)) == .notLaunched)
 }
 
-// The commands' own sleeps are 5 s: longer than any bound asserted here. The lock holder sleeps 60 s so
-// only a kill can free its lock early.
-
-/// Runs `body` as a shell script after starting a descendant that keeps the command's stdout open and
-/// holds an exclusive lock on a file until it dies. Nothing is killed by pid afterwards: the runner's
-/// group kill is what ends the descendant, and `released` reports whether the lock came free, which
-/// only the descendant's death can cause (a lock cannot be confused with a reused pid).
-/// `held` says the descendant had taken its lock before the run returned, so `released` means something.
-private func runHoldingStdout(_ body: String, timeout: Double) throws
+/// Runs a shell script that starts a descendant, waits until that descendant holds the command's stdout
+/// and an exclusive lock on a file, then runs `body`. `body` writes to `$READY` when the command's wait
+/// may pass; nothing else ends the wait, however slowly the processes start. Nothing is killed by pid
+/// afterwards: the runner's group kill is what ends the descendant, and `released` reports whether the
+/// lock came free, which only the descendant's death can cause (a lock cannot be confused with a reused
+/// pid). The descendant sleeps past every bound here, so only a kill can free its lock in time.
+private func runHoldingStdout(_ body: String) throws
     -> (result: WorkStatusCommandResult, seconds: Double, held: Bool, released: Bool) {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("herdly-work-status-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let lock = folder.appendingPathComponent("lock").path, marker = folder.appendingPathComponent("locked").path
+    let ready = folder.appendingPathComponent("ready")
     let holder = #"use Fcntl ":flock"; open(my $f, ">>", $ARGV[0]) or die; flock($f, LOCK_EX) or die; "#
-        + #"open(my $m, ">", $ARGV[1]) or die; close $m; sleep 60"#
+        + #"open(my $m, ">", $ARGV[1]) or die; close $m; sleep "# + String(ChildProcessTiming.outlasting)
     let script = folder.appendingPathComponent("holds")
     try Data("""
     #!/bin/sh
+    READY='\(ready.path)'
     /usr/bin/perl -e '\(holder)' '\(lock)' '\(marker)' &
     while [ ! -f '\(marker)' ]; do sleep 0.05; done
     \(body)
@@ -741,43 +741,38 @@ private func runHoldingStdout(_ body: String, timeout: Double) throws
     """.utf8).write(to: script)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
     let started = Date()
-    let result = ProcessWorkStatusRunner().run(WorkStatusCommand(executable: script.path, arguments: [],
-                                                                 environment: [:], timeout: timeout))
+    let runner = ProcessWorkStatusRunner(now: ChildProcessTiming.clock(passingLimitsOnce: ready))
+    let result = runner.run(WorkStatusCommand(executable: script.path, arguments: [], environment: [:],
+                                              timeout: ChildProcessTiming.patience))
     let seconds = Date().timeIntervalSince(started)
     let held = FileManager.default.fileExists(atPath: marker)
-    // The kernel frees the lock as the holder exits. The holder sleeps 60 s, so a release within a run
-    // allowed 25 s plus 10 s of polling here (generous for a loaded machine) can only come from the group kill.
+    // The kernel frees the lock as the holder exits.
     let descriptor = open(lock, O_RDWR)
     defer { if descriptor >= 0 { close(descriptor) } }
+    let deadline = Date().addingTimeInterval(ChildProcessTiming.patience)
     var released = false
-    for _ in 0..<500 where descriptor >= 0 {
-        if flock(descriptor, LOCK_EX | LOCK_NB) == 0 { released = true; break }
-        usleep(20_000)
+    while descriptor >= 0, !released, Date() < deadline {
+        released = flock(descriptor, LOCK_EX | LOCK_NB) == 0
+        if !released { usleep(20_000) }
     }
     return (result, seconds, held, released)
 }
 
-@Test func aChildHoldingStdoutCannotKeepARunWaitingAndDiesWithTheGroup() throws {
-    // Deadlines leave the descendant time to take its lock first. A stalled machine can still delay it
-    // past the deadline; that run says nothing about the group kill, so it checks only that the run
-    // ended. The 25 s bound shows the run did not wait for the holder's 60 s sleep to end its output.
-    var held = 0
-    func check(_ run: (result: WorkStatusCommandResult, seconds: Double, held: Bool, released: Bool)) {
-        #expect(run.result == .timedOut)
-        #expect(run.seconds < 25)
-        if run.held {
-            held += 1
-            #expect(run.released)
-        }
-    }
-    // The command itself is still running at its deadline.
-    check(try runHoldingStdout("sleep 5", timeout: 3))
+@Test(arguments: [
+    // The command itself is still running when its wait passes.
+    "echo ready > \"$READY\"\nsleep \(ChildProcessTiming.outlasting)",
     // It ignores SIGTERM, so SIGKILL ends it.
-    check(try runHoldingStdout("trap '' TERM\nwhile :; do sleep 1; done", timeout: 3))
+    "trap '' TERM\necho ready > \"$READY\"\nwhile :; do sleep 1; done",
     // It exited, but its output never ended: incomplete, and the descendant is killed with the group.
-    check(try runHoldingStdout("echo partial\nexit 0", timeout: 4))
-    // At least one run must have proved the group kill.
-    if held == 0 { Issue.record("The lock holder never took its lock before a deadline; the group kill went untested.") }
+    "echo partial\nexit 0",
+])
+func aChildHoldingStdoutCannotKeepARunWaitingAndDiesWithTheGroup(body: String) throws {
+    let run = try runHoldingStdout(body)
+    #expect(run.result == .timedOut)
+    #expect(run.held)
+    #expect(run.released)
+    // The run did not wait for the holder's sleep to end its output.
+    #expect(run.seconds < ChildProcessTiming.patience)
 }
 
 // MARK: - Pending readings, live sessions in a folder and the card gate
