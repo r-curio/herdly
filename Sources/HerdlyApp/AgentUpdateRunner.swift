@@ -26,12 +26,12 @@ enum AgentUpdateRunner {
     fileprivate static func readerStarted() { readerLock.lock(); readerCount += 1; readerLock.unlock() }
     fileprivate static func readerEnded() { readerLock.lock(); readerCount -= 1; readerLock.unlock() }
 
-    static func run(_ command: AgentUpdateCommand, limit: TimeInterval = AgentUpdateRequirements.timeLimit)
-        -> AgentUpdateRunResult {
+    /// `now` is the clock `limit` and the termination grace are measured on; tests step it.
+    static func run(_ command: AgentUpdateCommand, limit: TimeInterval = AgentUpdateRequirements.timeLimit,
+                    now: () -> Date = { Date() }) -> AgentUpdateRunResult {
         guard FileManager.default.isExecutableFile(atPath: command.executable) else { return .couldNotStart }
-        var outputPipe: [Int32] = [-1, -1], errorPipe: [Int32] = [-1, -1]
-        guard pipe(&outputPipe) == 0 else { return .couldNotStart }
-        guard pipe(&errorPipe) == 0 else {
+        guard let outputPipe = pipeClosingOnExec() else { return .couldNotStart }
+        guard let errorPipe = pipeClosingOnExec() else {
             close(outputPipe[0]); close(outputPipe[1])
             return .couldNotStart
         }
@@ -52,7 +52,7 @@ enum AgentUpdateRunner {
             outputTail.stop()
             errorTail.stop()
         }
-        switch waitForExit(pid, until: Date().addingTimeInterval(limit), reap: true) {
+        switch waitForExit(pid, until: now().addingTimeInterval(limit), reap: true, now: now) {
         case .exited(let status):
             // A process it left running may hold the pipes open; read what arrived, bounded.
             return .finished(status: status, output: outputTail.collect(waiting: 2), errors: errorTail.collect(waiting: 2))
@@ -65,10 +65,21 @@ enum AgentUpdateRunner {
         // its SIGKILL, so while these signals are sent its pid, and with it the pgid, cannot be reused
         // by an unrelated group.
         killpg(pid, SIGTERM)
-        _ = waitForExit(pid, until: Date().addingTimeInterval(terminationGrace), reap: false)
+        _ = waitForExit(pid, until: now().addingTimeInterval(terminationGrace), reap: false, now: now)
         killpg(pid, SIGKILL)
         _ = waitForExit(pid, until: .distantFuture, reap: true)
         return .timedOut
+    }
+
+    /// A new pipe, read end first, with both ends close-on-exec; nil when none can be made. Foundation's
+    /// `Process` keeps inherited descriptors, so without it a process another thread starts meanwhile
+    /// could hold the write end and keep the reader from seeing EOF after the command exits (#434).
+    /// `spawnGroup` dup2s the write ends onto the command's stdout and stderr, which clears the flag there.
+    static func pipeClosingOnExec() -> [Int32]? {
+        var ends: [Int32] = [-1, -1]
+        guard pipe(&ends) == 0 else { return nil }
+        ends.forEach { _ = fcntl($0, F_SETFD, FD_CLOEXEC) }
+        return ends
     }
 
     enum Wait: Equatable {
@@ -114,10 +125,10 @@ enum AgentUpdateRunner {
         return pid
     }
 
-    /// Polls until `pid` exits or `deadline` passes. With `reap` false the exited leader stays a
+    /// Polls until `pid` exits or `deadline` passes on the clock `now`. With `reap` false the exited leader stays a
     /// zombie (`WNOWAIT`), keeping its pid and process group reserved for a later `killpg`.
     /// Also used by `ProcessWorkStatusRunner` (#417).
-    static func waitForExit(_ pid: pid_t, until deadline: Date, reap: Bool) -> Wait {
+    static func waitForExit(_ pid: pid_t, until deadline: Date, reap: Bool, now: () -> Date = { Date() }) -> Wait {
         while true {
             if reap {
                 var status: Int32 = 0
@@ -133,7 +144,7 @@ enum AgentUpdateRunner {
                 if result == 0 && info.si_pid == pid { return .exited(info.si_status) }
                 if result == -1 && errno != EINTR { return .lost }
             }
-            if Date() >= deadline { return .running }
+            if now() >= deadline { return .running }
             usleep(20_000)
         }
     }

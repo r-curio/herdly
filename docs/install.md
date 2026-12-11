@@ -6,15 +6,15 @@ Status: the packaging route below is reproducible from a clean checkout and is c
 
 | Component | Tested with | Minimum Herdly accepts |
 | --- | --- | --- |
-| macOS | 26.5 (build host), 15 (CI runner, `macos-15`) | 14.0 (`LSMinimumSystemVersion`) |
-| Toolchain | Xcode 26.6, Swift 6.3.3 | Xcode 16 or later / Swift 6 (Swift 6.0 tools, `Package.swift`) |
+| macOS | 27.2 and 26.5 (build hosts), 15 (CI runner, `macos-15`) | 14.0 (`LSMinimumSystemVersion`) |
+| Toolchain | Local checks: Command Line Tools, Swift 6.4.2 with the macOS 26.5 SDK; earlier, Xcode 26.6, Swift 6.3.3. CI: Xcode 16.4, Swift 6.1.2 | Xcode 16 or later / Swift 6 (Swift 6.0 tools, `Package.swift`) |
 | Codex desktop | 26.901.51231 (`/Applications/ChatGPT.app`, bundle `com.openai.codex`) | 26.901.51231 |
 | Codex CLI | 0.145.0 (shell), 0.153.4 (bundled in desktop) | 0.145.0 |
 | Claude Code | 2.1.273 | 2.1.273 (`ClaudeSetupRequirements`) |
 | Ghostty | 1.3.1 | 1.3.1 |
 | Zellij | 0.44.1 | 0.44.1 |
 
-Use full Xcode to build. Command Line Tools alone on a newer SDK can fail with "plugin for module 'SwiftUIMacros' not found" or "plugin for module 'TestingMacros' not found".
+Use full Xcode to build. Command Line Tools alone on a newer SDK can fail with "plugin for module 'SwiftUIMacros' not found" or "plugin for module 'TestingMacros' not found"; [Contributing](../CONTRIBUTING.md#requirements) has the commands that work there.
 
 The minimums are the versions the integrations were proven against; Herdly's setup preview reports an older install as unsupported rather than guessing. Newer versions are untested until recorded in a later evidence pass. The other terminal hosts (iTerm2, Terminal.app, WezTerm, Rex, the Herdr app, tmux and herdr) have no minimum version check in Herdly; acceptance runs that have taken place are recorded in [MVP acceptance](mvp-acceptance.md#3d-terminal-host-acceptance) and [evidence](evidence). Herdly runs only against Codex and Claude Code sessions on the local Mac; remote sessions, other agents, and terminals outside the [supported surfaces](product.md#initial-supported-surfaces) are out of scope.
 
