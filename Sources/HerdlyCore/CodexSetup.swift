@@ -87,7 +87,7 @@ public enum CodexSetupValidator {
                 continue
             }
             let name = trimmed.split(separator: "=", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces)
-            guard name == "\(table).\(key)" || (name == key && section == table) else { continue }
+            guard (name == "\(table).\(key)" && section.isEmpty) || (name == key && section == table) else { continue }
             return trimmed.split(separator: "=", maxSplits: 1).dropFirst().first?
                 .split(separator: "#", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces) ?? ""
         }
@@ -352,6 +352,8 @@ public enum CodexSetupPlanner {
     static func isSafeTOML(_ value: String) -> Bool {
         // This is deliberately a small, conservative validator for the fields we
         // edit. Unknown TOML constructs are refused instead of being rewritten.
+        // Swift reads "\r\n" as one character, so the line edits below would see a CRLF file as one line.
+        guard !value.unicodeScalars.contains("\r") else { return false }
         var section = ""
         var seenSections = Set<String>()
         var seenArrayTables = Set<String>()
@@ -364,7 +366,7 @@ public enum CodexSetupPlanner {
             if !pending.isEmpty || trimmed.contains("=") {
                 guard let equals = findUnquoted(trimmed, character: "=") else { return false }
                 let key = trimmed[..<equals].trimmingCharacters(in: .whitespaces)
-                guard !key.isEmpty, validKey(key) else { return false }
+                guard !key.isEmpty, validKey(key), keySpellingIsEditable(key, topLevel: section.isEmpty) else { return false }
                 let valueStart = trimmed.index(after: equals)
                 let rawValue = stripComment(String(trimmed[valueStart...])).trimmingCharacters(in: .whitespaces)
                 guard !rawValue.isEmpty else { return false }
@@ -395,7 +397,8 @@ public enum CodexSetupPlanner {
                   !trimmed.hasPrefix("[[") && !trimmed.hasSuffix("]]"),
                   trimmed.count > 2 else { return false }
             let header = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
-            guard !header.isEmpty, validHeader(header), !seenArrayTables.contains(header),
+            guard !header.isEmpty, validHeader(header), headerSpellingIsEditable(trimmed, header: header),
+                  !seenArrayTables.contains(header),
                   seenSections.insert(header).inserted else { return false }
             section = header
         }
@@ -404,6 +407,23 @@ public enum CodexSetupPlanner {
 
     /// Top-level tables Herdly writes into; see `configWithSessionTitle`, `configWithHooksEnabled`, and `CodexHookTrust`.
     private static let herdlyOwnedRoots: Set<String> = ["tui", "features", "hooks"]
+
+    /// The keys Herdly writes inside those tables.
+    private static let herdlyOwnedKeys: Set<String> = ["terminal_title", "hooks", "trusted_hash"]
+
+    // The line edits match tables and keys as text. TOML also allows `[ tui ]`, `["tui"]` or a quoted key
+    // for the same thing; missing one would add a duplicate, which Codex refuses to load.
+    private static func headerSpellingIsEditable(_ line: String, header: String) -> Bool {
+        guard herdlyOwnedRoots.contains(unquotedFirstSegment(header)) else { return true }
+        return line == "[\(header)]" && header.first != "\"" && header.first != "'"
+            && !header.contains(".'") && !header.hasPrefix("hooks.\"")
+    }
+
+    private static func keySpellingIsEditable(_ key: String, topLevel: Bool) -> Bool {
+        let first = unquotedFirstSegment(key), quoted = key.contains("\"") || key.contains("'")
+        if quoted, key.first == "\"" || key.first == "'", herdlyOwnedKeys.contains(first) { return false }
+        return !(topLevel && quoted && herdlyOwnedRoots.contains(first))
+    }
 
     /// The first segment of an already validated key, without the quotes a quoted segment carries.
     private static func unquotedFirstSegment(_ key: String) -> String {
@@ -418,6 +438,22 @@ public enum CodexSetupPlanner {
             escaped = false
         }
         return key
+    }
+
+    /// Whether the file stops inside a header, key or value, as a half-written one does. Undo checks this
+    /// rather than `isSafeTOML`, which refuses valid TOML it can't edit: a setting added after setup must
+    /// not stop Herdly removing its own lines.
+    static func endsMidStatement(_ config: String) -> Bool {
+        guard let last = config.unicodeScalars.last, last != "\n",
+              let line = config.split(separator: "\n", omittingEmptySubsequences: false).last else { return false }
+        let trimmed = stripComment(String(line)).trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return false }
+        if let equals = findUnquoted(trimmed, character: "=") {
+            let value = trimmed[trimmed.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+            return value.isEmpty || !valueIsComplete(value)
+        }
+        // Without "=", only a header or the end of a multi-line array, table or string can close a file.
+        return !["]", "}", "\"\"\"", "'''"].contains { trimmed.hasSuffix($0) }
     }
 
     private static func findUnquoted(_ value: String, character: Character) -> String.Index? {
@@ -596,7 +632,7 @@ public enum CodexSetupPlanner {
                 continue
             }
             let name = trimmed.split(separator: "=", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces)
-            guard name == "\(table).\(key)" || (name == key && section == table) else { continue }
+            guard (name == "\(table).\(key)" && section.isEmpty) || (name == key && section == table) else { continue }
             lines.remove(at: index)
             removed = true
             break
@@ -658,6 +694,12 @@ public enum CodexSetupPlanner {
         }
         let lines = config.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         guard let header = lines.firstIndex(where: { stripComment($0).trimmingCharacters(in: .whitespaces) == "[\(table)]" }) else {
+            // A table written as top-level dotted keys (`tui.theme = …`) can't also have a `[tui]` header.
+            if let dotted = firstDottedKey(of: table, in: lines) {
+                var updated = lines
+                updated.insert("\(table).\(key) = \(value)", at: dotted)
+                return (updated.joined(separator: "\n"), true, false)
+            }
             var next = config
             if !next.isEmpty && !next.hasSuffix("\n") { next += "\n" }
             next += (next.isEmpty ? "[\(table)]\n" : "\n[\(table)]\n") + "\(key) = \(value)\n"
@@ -672,6 +714,15 @@ public enum CodexSetupPlanner {
         updated.insert("\(key) = \(value)", at: nextTable)
         let joined = updated.joined(separator: "\n")
         return (joined.hasSuffix("\n") ? joined : joined + "\n", true, false)
+    }
+
+    private static func firstDottedKey(of table: String, in lines: [String]) -> Int? {
+        for (index, line) in lines.enumerated() {
+            let trimmed = stripComment(line).trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("[") && trimmed.hasSuffix("]") { return nil }
+            if trimmed.hasPrefix("\(table)."), findUnquoted(trimmed, character: "=") != nil { return index }
+        }
+        return nil
     }
 
     private static func mergeHooks(_ source: [String: Any], command: String) -> [String: Any]? {
@@ -694,7 +745,8 @@ public enum CodexSetupPlanner {
                     }
                     kept.append(hook)
                 }
-                if !kept.isEmpty { entry["hooks"] = kept; normalized.append(entry) }
+                // Someone else's empty group stays: Codex keys hook trust by position.
+                if !kept.isEmpty || nested.isEmpty { entry["hooks"] = kept; normalized.append(entry) }
             }
             entries = normalized
             if !found { entries.append(["hooks": [["type": "command", "command": command, "timeout": CodexSetupRequirements.hookTimeout]]]) }
@@ -762,6 +814,9 @@ public struct CodexSetupInstaller {
                         capabilities: CodexCapabilities) throws -> CodexConnectionStatus {
         guard case .ready = plan.status else { throw CodexSetupError.failed("Setup preview is not ready.") }
         guard !helper.isEmpty else { throw CodexSetupError.failed("The bundled Herdly helper is unavailable.") }
+        // A record this build can't interpret is never replaced: it holds what undo needs.
+        do { _ = try readState(roots) } catch CodexSetupError.conflict(let message) { throw CodexSetupError.conflict(message) } catch {}
+        for url in [roots.configURL, roots.hooksURL] { _ = try readableData(at: url) }
         try ensureDirectory(roots.configDirectory)
         try ensureDirectory(roots.helperDirectory)
         try ensureDirectory(roots.eventsDirectory)
@@ -816,13 +871,14 @@ public struct CodexSetupInstaller {
             }
             if plan.configChange != plan.originalConfig { try atomicWrite(Data(plan.configChange.utf8), to: roots.configURL) }
             if plan.hooksChange != plan.originalHooks { try atomicWrite(plan.hooksChange, to: roots.hooksURL) }
-            let state = InstallState(helper: helper.base64EncodedString(), command: plan.helperCommand,
+            let baseline = withoutLeftovers(plan)
+            let state = InstallState(formatVersion: .current, helper: helper.base64EncodedString(), command: plan.helperCommand,
                                      installationID: plan.installationID,
                                      backupDirectory: repairing?.backupDirectory ??
                                         (fileManager.fileExists(atPath: backupDirectory.path) ? backupDirectory.lastPathComponent : nil),
                                      installedConfig: plan.configChange, installedHooks: plan.hooksChange,
-                                     originalConfig: repairing?.originalConfig ?? plan.originalConfig,
-                                     originalHooks: repairing?.originalHooks ?? plan.originalHooks,
+                                     originalConfig: repairing?.originalConfig ?? baseline.config,
+                                     originalHooks: repairing?.originalHooks ?? baseline.hooks,
                                      originalConfigExisted: repairing?.originalConfigExisted ?? (originalConfig != nil),
                                      originalHooksExisted: repairing?.originalHooksExisted ?? (originalHooks != nil),
                                      originalHelperExisted: repairing?.originalHelperExisted ?? (originalHelper != nil),
@@ -854,6 +910,25 @@ public struct CodexSetupInstaller {
         return status(roots: roots, capabilities: capabilities)
     }
 
+    /// The plan's original files without hooks, and their trust, from an earlier setup whose record was
+    /// deleted: undo must not put those back. Files with none are returned byte for byte. The title and
+    /// the hooks flag stay, since without that record they may be the user's.
+    private func withoutLeftovers(_ plan: CodexSetupPlan) -> (config: String, hooks: Data) {
+        guard let source = try? JSONSerialization.jsonObject(with: plan.originalHooks) as? [String: Any] else {
+            return (plan.originalConfig, plan.originalHooks)
+        }
+        let reduced = CodexSetupPlanner.removingHooks(source, command: plan.helperCommand)
+        guard !NSDictionary(dictionary: reduced).isEqual(to: source),
+              let hooks = try? JSONSerialization.data(withJSONObject: reduced, options: [.prettyPrinted, .sortedKeys]) else {
+            return (plan.originalConfig, plan.originalHooks)
+        }
+        let config = plan.trustRecords.reduce(plan.originalConfig) { config, record in
+            CodexSetupPlanner.configRemoving(config, table: record.table, key: "trusted_hash",
+                                             value: "\"\(record.hash)\"", removeTable: true)
+        }
+        return (config, hooks)
+    }
+
     /// Replaces Herdly's installed helper with `helper` only while the installed file is exactly the
     /// one Herdly recorded, and records the replacement so status and undo still recognize it. It never
     /// reads or writes config.toml or hooks.json. A missing or inconsistent record, or a helper that
@@ -861,16 +936,19 @@ public struct CodexSetupInstaller {
     public func refreshHelper(roots: CodexSetupRoots, helper: Data) throws -> HelperRefreshResult {
         guard !helper.isEmpty else { return .skipped("The bundled Herdly helper is unavailable.") }
         guard fileManager.fileExists(atPath: roots.stateURL.path) else { return .skipped("Codex setup is not installed.") }
-        guard let originalState = try? readableData(at: roots.stateURL),
-              var state = try? JSONDecoder().decode(InstallState.self, from: originalState),
-              UUID(uuidString: state.installationID) != nil,
-              let recorded = Data(base64Encoded: state.helper) else {
-            return .skipped("Herdly setup state is unreadable or inconsistent.")
-        }
+        let unreadable = "Herdly setup state is unreadable or inconsistent."
+        guard let originalState = try? readableData(at: roots.stateURL) else { return .skipped(unreadable) }
+        var state: InstallState
+        do { state = try decodeState(originalState) }
+        catch CodexSetupError.conflict(let message) { return .skipped(message) }
+        catch { return .skipped(unreadable) }
+        guard UUID(uuidString: state.installationID) != nil,
+              let recorded = Data(base64Encoded: state.helper) else { return .skipped(unreadable) }
         guard let installed = try? readableData(at: roots.helperURL) else { return .skipped("Herdly's helper is missing or unreadable.") }
         guard installed == recorded else { return .skipped("Herdly's helper differs from the one it installed.") }
         guard installed != helper else { return .current }
         state.helper = helper.base64EncodedString()
+        state.formatVersion = .current
         let updatedState = try JSONEncoder().encode(state)
         do {
             try atomicWriteExecutable(helper, to: roots.helperURL)
@@ -892,7 +970,13 @@ public struct CodexSetupInstaller {
             return .unsupported(capabilities.unsupportedReason ?? "No supported Codex runtime was detected.")
         }
         guard fileManager.fileExists(atPath: roots.stateURL.path) else { return .notConfigured }
-        guard let state = try? readState(roots) else { return .conflict("Herdly setup state is unreadable; review setup before changing Codex files.") }
+        let state: InstallState
+        do { state = try readState(roots) }
+        catch CodexSetupError.conflict(let message) { return .conflict(message) }
+        catch { return .conflict("Herdly setup state is unreadable; review setup before changing Codex files.") }
+        for url in [roots.configURL, roots.hooksURL] {
+            if let reason = SetupFileRefusal.reason(at: url, fileManager: fileManager) { return .malformed(reason) }
+        }
         guard UUID(uuidString: state.installationID) != nil,
               state.command == CodexSetupPlanner.command(helperPath: roots.helperURL, eventsPath: roots.eventsDirectory,
                                                          installationID: state.installationID) else {
@@ -975,6 +1059,9 @@ public struct CodexSetupInstaller {
                 || (allowingMissingFiles && (currentConfigData == nil || currentConfig != nil)) else {
             throw CodexSetupError.conflict("Codex's configuration files are missing or unreadable; undo made no changes.")
         }
+        if let currentConfig, CodexSetupPlanner.endsMidStatement(currentConfig) {
+            throw CodexSetupError.conflict("Codex config.toml ends partway through a line; undo made no changes.")
+        }
         let currentHelper = try readableData(at: roots.helperURL)
         guard currentHelper == nil || currentHelper == Data(base64Encoded: state.helper) else {
             throw CodexSetupError.conflict("A different file sits at Herdly's helper path; undo made no changes.")
@@ -1039,16 +1126,20 @@ public struct CodexSetupInstaller {
 
     private func readState(_ roots: CodexSetupRoots) throws -> InstallState {
         guard let data = try readableData(at: roots.stateURL) else { throw CodexSetupError.failed("Herdly setup is not installed.") }
-        return try JSONDecoder().decode(InstallState.self, from: data)
+        return try decodeState(data)
+    }
+
+    private func decodeState(_ data: Data) throws -> InstallState {
+        do { return try JSONDecoder().decode(InstallState.self, from: data) }
+        catch let unknown as UnknownInstallRecordFormat { throw CodexSetupError.conflict(unknown.message(agent: "Codex")) }
     }
 
     private func readableData(at url: URL) throws -> Data? {
+        if let reason = SetupFileRefusal.reason(at: url, fileManager: fileManager) { throw CodexSetupError.conflict(reason) }
         guard fileManager.fileExists(atPath: url.path) else { return nil }
-        guard isRegularFile(at: url) else {
-            throw CodexSetupError.conflict("\(url.lastPathComponent) is a directory; it was not changed.")
-        }
         guard let handle = try? FileHandle(forReadingFrom: url),
-              let data = try? handle.read(upToCount: CodexSetupLimits.maximumFileSize + 1), data.count <= CodexSetupLimits.maximumFileSize else {
+              // An empty file reads as nil.
+              let data = try? handle.read(upToCount: CodexSetupLimits.maximumFileSize + 1) ?? Data(), data.count <= CodexSetupLimits.maximumFileSize else {
             throw CodexSetupError.conflict("Codex configuration could not be read; it was not changed.")
         }
         try? handle.close()
@@ -1252,6 +1343,7 @@ private struct BackupSnapshot {
 }
 
 private struct InstallState: Codable {
+    var formatVersion: InstallRecordFormat?
     var helper: String
     let command: String
     let installationID: String

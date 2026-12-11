@@ -380,14 +380,7 @@ private struct FormMenu<Value: Hashable>: View {
             .pickerStyle(.inline)
             .labelsHidden()
         } label: {
-            HStack(spacing: 6) {
-                Text(current).foregroundStyle(.primary)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
-                    .background(.quaternary, in: Circle())
-            }
+            FormMenuLabel(text: current)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -406,6 +399,22 @@ private struct SettingsCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) { content }
             .background(SettingsStyle.sectionFill, in: .rect(cornerRadius: 12, style: .continuous))
             .clipShape(.rect(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// The current choice and the round chevron of a settings menu.
+private struct FormMenuLabel: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(text).foregroundStyle(.primary).lineLimit(1).truncationMode(.middle)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(width: 20, height: 20)
+                .background(.quaternary, in: Circle())
+        }
     }
 }
 
@@ -1524,86 +1533,222 @@ private struct AboutTagRow: View {
     }
 }
 
-/// One agent's row under Settings › General › Usage: a 5-hour and a Weekly checkbox for the windows
-/// its strip ring shows. When the agent's plan has no five-hour limit the 5-hour box is disabled and
-/// unchecked, and says why on hover; the saved choice is kept for when a reading reports the window.
-private struct UsageWindowsRow: View {
-    let agent: String
-    @Binding var windows: UsageWindows
-    let fiveHourAvailable: Bool
-
-    var body: some View {
-        SettingsRow(title: agent, detail: nil) {
-            HStack(spacing: 16) {
-                Toggle("5-hour", isOn: Binding(get: { windows.fiveHour && fiveHourAvailable },
-                                               set: { windows.fiveHour = $0 }))
-                    .disabled(!fiveHourAvailable)
-                    .help(fiveHourAvailable ? "" : "Your \(agent) plan has no 5-hour limit.")
-                    .accessibilityLabel("\(agent) 5-hour usage")
-                    .accessibilityHint(fiveHourAvailable ? "" : "Your \(agent) plan has no 5-hour limit.")
-                Toggle("Weekly", isOn: $windows.weekly)
-                    .accessibilityLabel("\(agent) weekly usage")
-            }
-            .toggleStyle(.checkbox)
-        }
-    }
-}
-
-/// Settings › General › Usage: a row for each agent switched on under Settings › Agents (its hooks
-/// installed: Codex's install record, or any Claude folder's), and no section when neither is on.
-/// Turning an agent off hides its row but keeps its saved choice for when it is turned on again.
+/// Settings › General › Usage: a card for each agent switched on under Settings › Agents, and no section
+/// when neither is. A card is only a switch until it is turned on, which shows the agent's account and
+/// limits and its ring on the notch; turning it off hides them again and keeps the choices.
 private struct UsageSection: View {
     @ObservedObject var model: Companion
-    @ObservedObject var claude: ClaudeSetupModel
+    @ObservedObject var claude: AgentUsageModel<ClaudeUsageReading>
+    @ObservedObject var codex: AgentUsageModel<CodexUsageReading>
     let claudeWindows: Binding<UsageWindows>
     let codexWindows: Binding<UsageWindows>
 
     var body: some View {
-        let showsClaude = claude.roots.contains(where: \.installed)
-        let showsCodex = model.setupInstalled
-        if showsClaude || showsCodex {
+        if claude.agentOn || codex.agentOn {
             SettingsHeader("Usage")
-            SettingsCard {
-                if showsClaude {
-                    UsageWindowsRow(agent: "Claude Code", windows: claudeWindows,
-                                    fiveHourAvailable: model.claudeHasFiveHourLimit)
-                    Divider().padding(.horizontal, SettingsStyle.rowInset)
-                    ClaudeAccountUsageRow(model: model)
+            VStack(spacing: 10) {
+                if claude.agentOn {
+                    UsageCard(agent: .claude, model: model, usage: claude, windows: claudeWindows,
+                              fiveHourAvailable: model.claudeHasFiveHourLimit)
                 }
-                if showsClaude && showsCodex {
-                    Divider().padding(.horizontal, SettingsStyle.rowInset)
-                }
-                if showsCodex {
-                    UsageWindowsRow(agent: "Codex", windows: codexWindows,
-                                    fiveHourAvailable: model.codexHasFiveHourLimit)
+                if codex.agentOn {
+                    UsageCard(agent: .codex, model: model, usage: codex, windows: codexWindows,
+                              fiveHourAvailable: model.codexHasFiveHourLimit)
                 }
             }
         }
     }
 }
 
-/// The opt-in under the Claude Code row: read usage with the user's Claude Code login, for Claude
-/// Desktop, where no status line reports it. The line beneath says how the last read went.
-private struct ClaudeAccountUsageRow: View {
+/// What differs between the two agents' usage cards: names, and how each is signed in.
+private enum UsageCardAgent {
+    case claude, codex
+
+    var name: String { self == .claude ? "Claude Code" : "Codex" }
+
+    var help: String {
+        switch self {
+        case .claude: "Shows your Claude limits on the notch. Herdly uses the login Claude Code saved in your Keychain, or one you sign in to here, and asks Claude for your limits about every 5 minutes."
+        case .codex: "Shows your Codex limits on the notch. Herdly asks Codex for your account and limits about every 5 minutes and never reads your Codex login."
+        }
+    }
+
+    /// Where an account in the menu is used. Codex's app and command line share one login, so only Claude
+    /// Code's two need telling apart.
+    func place<Reading>(_ account: UsageAccount, in limits: AgentUsageLimits<Reading>) -> String? {
+        guard self == .claude else { return nil }
+        if limits.desktopAccount?.id == account.id { return "Claude Desktop" }
+        return limits.isOwn(account.id) ? "Terminal" : nil
+    }
+}
+
+/// One agent's card: its switch and, while on, the Account menu and the 5-hour and Weekly checkboxes.
+private struct UsageCard<Reading: Equatable & Sendable>: View {
+    let agent: UsageCardAgent
     @ObservedObject var model: Companion
-    private static let title = "Read usage with my Claude login"
-    private static let help = "For Claude Desktop, which doesn't report usage to Herdly. Herdly reads the login Claude Code saved in your Keychain and asks Claude for your limits every 5 minutes. If macOS asks and you deny it, Herdly stops until you try again."
+    @ObservedObject var usage: AgentUsageModel<Reading>
+    @Binding var windows: UsageWindows
+    /// False when the account's plan has no five-hour limit: the 5-hour box is then disabled and
+    /// unchecked, and the saved choice is kept for when a reading reports the window.
+    let fiveHourAvailable: Bool
+
+    @State private var code = ""
+
+    private var limits: AgentUsageLimits<Reading> { usage.limits }
 
     var body: some View {
-        SettingsRow(title: Self.title, detail: model.claudeAccountUsage.detail) {
-            HStack(spacing: 12) {
-                if model.claudeAccountUsage == .refused {
-                    Button("Try Again") { model.retryClaudeAccountUsage() }
-                        .controlSize(.small)
-                        .accessibilityHint("Reads your Claude Code login again. macOS may ask you to allow it.")
-                }
-                HostSwitch(label: Self.title, isOn: Binding(get: { model.claudeAccountUsageEnabled },
-                                                            set: { model.setClaudeAccountUsage($0) }))
+        SettingsCard {
+            SettingsRow(title: agent.name, detail: nil) {
+                HostSwitch(label: "\(agent.name) usage", isOn: Binding(get: { limits.settings.isOn }, set: { on in
+                    withAnimation(SettingsMotion.curve(reduceMotion: model.reduceMotion)) { usage.setOn(on) }
+                }))
+            }
+            .contentShape(Rectangle())
+            .help(agent.help)
+            .accessibilityHint(agent.help)
+            if limits.settings.isOn {
+                Divider().padding(.horizontal, SettingsStyle.rowInset)
+                SettingsRow(title: "Account", detail: nil) { accountMenu }
+                notice
+                Divider().padding(.horizontal, SettingsStyle.rowInset)
+                SettingsRow(title: "Limits", detail: nil) { checkboxes }
             }
         }
-        .contentShape(Rectangle())
-        .help(Self.help)
-        .accessibilityHint(Self.help)
+    }
+
+    private var accountMenu: some View {
+        let chosen = limits.settings.choice?.account
+        let title = chosen.map(limits.label) ?? (limits.notice == .checking ? "Checking…" : "None")
+        return Menu {
+            Picker("Account", selection: Binding(get: { chosen?.id ?? "" }, set: { usage.choose(accountID: $0) })) {
+                ForEach(limits.accounts, id: \.id) { account in
+                    Text([limits.label(account), agent.place(account, in: limits)].compactMap { $0 }.joined(separator: " · "))
+                        .tag(account.id)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+            Divider()
+            Button("Add Account…") { usage.startSignIn(adding: true) }
+            if let chosen, limits.isSignedInHere(chosen.id) {
+                Button("Sign Out of \(limits.label(chosen))") { Task { await usage.signOut(accountID: chosen.id) } }
+            }
+        } label: {
+            FormMenuLabel(text: title)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityLabel("\(agent.name) account")
+        .accessibilityValue(title)
+        .help("The account whose limits the ring shows. Add Account… opens your browser to sign in to another.")
+    }
+
+    private var checkboxes: some View {
+        HStack(spacing: 16) {
+            Toggle("5-hour", isOn: Binding(get: { windows.fiveHour && fiveHourAvailable },
+                                           set: { windows.fiveHour = $0 }))
+                .disabled(!fiveHourAvailable)
+                .help(fiveHourAvailable ? "" : "Your \(agent.name) plan has no 5-hour limit.")
+                .accessibilityLabel("\(agent.name) 5-hour usage")
+                .accessibilityHint(fiveHourAvailable ? "" : "Your \(agent.name) plan has no 5-hour limit.")
+            Toggle("Weekly", isOn: $windows.weekly)
+                .accessibilityLabel("\(agent.name) weekly usage")
+        }
+        .toggleStyle(.checkbox)
+    }
+
+    /// The sign-in under way, else why the ring shows a dash, with the fix when there is one.
+    @ViewBuilder private var notice: some View {
+        switch usage.signIn {
+        case .starting?: waiting("Opening your browser…", link: nil)
+        case .waiting(let link)?:
+            waiting("Approve in your browser…", link: link)
+            if usage.acceptsCode { codeRow }
+        case .finishing?: waiting("Signing in…", link: nil)
+        case .failed(let message)?: line(message) { signInButton }
+        case .otherAccount(let signedIn, let wanted)?:
+            line("You signed in to \(signedIn). Sign in to \(wanted) to see its usage.") { signInButton }
+        case nil: limitsNotice
+        }
+    }
+
+    @ViewBuilder private var limitsNotice: some View {
+        switch limits.notice {
+        case nil, .checking?: EmptyView()
+        case .signIn?:
+            line(limits.settings.choice == nil ? "Sign in to see your usage" : "Sign in once to see this account's usage") { signInButton }
+        case .otherAccount(let chosen, let current)?:
+            line("\(agent.name) is now signed in to \(current). Sign in to keep seeing \(chosen)") { signInButton }
+        case .ownLoginExpired?: line("Your \(agent.name) login has expired. Use \(agent.name) once, or sign in here") { signInButton }
+        case .signInExpired(let account)?: line("Herdly couldn't renew its sign-in to \(account). Sign in again") { signInButton }
+        case .refused?:
+            line(ClaudeAccountUsage.keychainDenied) {
+                Button("Try Again") { usage.retry() }
+                    .controlSize(.small)
+                    .accessibilityHint("Reads your login again. macOS may ask you to allow it.")
+            }
+        case .problem(let message)?: line(message)
+        }
+    }
+
+    private var signInButton: some View {
+        Button("Sign In") {
+            code = ""
+            usage.startSignIn()
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        .accessibilityLabel("Sign in to \(agent.name) usage")
+        .accessibilityHint("Opens your browser. Your own \(agent.name) login doesn't change.")
+    }
+
+    private func waiting(_ text: String, link: URL?) -> some View {
+        line(text, dot: .secondary) {
+            HStack(spacing: 6) {
+                if let link {
+                    Button("Copy Link") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(link.absoluteString, forType: .string)
+                    }
+                    .help("For another browser or profile.")
+                    .accessibilityHint("Copies the sign-in page's address, for another browser or profile.")
+                }
+                Button("Cancel") { usage.cancelSignIn() }.accessibilityLabel("Cancel \(agent.name) sign-in")
+            }
+            .controlSize(.small)
+        }
+    }
+
+    /// The copied link's page ends in a code. It goes straight to the sign-in and is kept nowhere.
+    private var codeRow: some View {
+        HStack(spacing: 10) {
+            Text(usage.codeIsIncomplete ? "That isn't the whole code. Copy all of it, including the #" : "Got a code instead?")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            SecureField("Paste code", text: $code)
+                .textFieldStyle(.roundedBorder)
+                .controlSize(.small)
+                .frame(width: 200)
+                .onSubmit { if usage.submit(code: code) { code = "" } }
+                .accessibilityLabel("\(agent.name) sign-in code")
+                .accessibilityHint("Press Return to finish signing in.")
+        }
+        .padding(.leading, SettingsStyle.rowInset + 12)
+        .padding(.trailing, SettingsStyle.rowInset)
+        .padding(.bottom, 10)
+        .onChange(of: code) { typed, pasted in
+            // A whole code that arrives at once was pasted and needs no Return; one being typed does.
+            if pasted.count > typed.count + 8, ClaudeSignIn.code(pasted) != nil, usage.submit(code: pasted) { code = "" }
+        }
+    }
+
+    private func line<Fix: View>(_ text: String, dot: Color = .orange, @ViewBuilder fix: () -> Fix = { EmptyView() }) -> some View {
+        CardProblemLine(text, dot: dot, fix: fix)
+            .padding(.horizontal, SettingsStyle.rowInset)
+            .padding(.bottom, 10)
     }
 }
 
@@ -1628,7 +1773,8 @@ private struct GeneralControls: View {
     var body: some View {
         ControlsPage(section: .general) {
             SettingsHeader("Preview")
-            NotchPreview(appearance: appearance, profile: profile, reduceMotion: model.reduceMotion)
+            NotchPreview(appearance: appearance, profile: profile, reduceMotion: model.reduceMotion,
+                         showsClaude: model.claudeLimits.isShown, showsCodex: model.codexLimits.isShown)
                 .animation(SettingsMotion.curve(reduceMotion: model.reduceMotion), value: appearance)
                 .animation(SettingsMotion.curve(reduceMotion: model.reduceMotion), value: profile)
 
@@ -1661,8 +1807,8 @@ private struct GeneralControls: View {
                 .help("Text in the middle of the strip naming the top item. External displays only; on a MacBook the camera covers that space.")
             }
 
-            // Each agent's ring draws only the windows checked here; unchecking both removes it (#488).
-            UsageSection(model: model, claude: model.claude,
+            // An agent switched on here has a ring, drawing only the windows checked (#488).
+            UsageSection(model: model, claude: model.claudeLimits, codex: model.codexLimits,
                          claudeWindows: binding(\.claudeUsage), codexWindows: binding(\.codexUsage))
 
             SettingsHeader("Sprite")
@@ -1881,9 +2027,12 @@ private struct NotchPreview: View {
     let profile: DisplayProfile
     let reduceMotion: Bool
 
-    /// Fixed sample readings drawn through the strip's own rings, so the preview shows each agent's
-    /// chosen windows (#488).
-    static func sampleUsage(_ appearance: NotchAppearance) -> [UsageStripReadout] {
+    let showsClaude: Bool
+    let showsCodex: Bool
+
+    /// Fixed sample readings drawn through the strip's own rings, so the preview shows the agents
+    /// switched on and each one's chosen windows (#488).
+    private var sampleUsage: [UsageStripReadout] {
         UsageStripReadouts.make(
             codex: CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 72, resetsAt: .infinity),
                                      fiveHour: CodexUsageWindow(usedPercent: 40, resetsAt: .infinity)),
@@ -1891,7 +2040,8 @@ private struct NotchPreview: View {
                                        fiveHour: ClaudeUsageWindow(usedPercentage: 61, resetsAt: .infinity),
                                        sevenDay: ClaudeUsageWindow(usedPercentage: 18, resetsAt: .infinity),
                                        observedAt: 0),
-            claudeWindows: appearance.claudeUsage, codexWindows: appearance.codexUsage)
+            claudeWindows: showsClaude ? appearance.claudeUsage : .none,
+            codexWindows: showsCodex ? appearance.codexUsage : .none)
     }
 
     var body: some View {
@@ -1937,7 +2087,7 @@ private struct NotchPreview: View {
                 Spacer(minLength: 12)
             }
             HStack(spacing: UsageStripReadouts.collapsedRingGap) {
-                ForEach(Self.sampleUsage(appearance), id: \.source) { readout in
+                ForEach(sampleUsage, id: \.source) { readout in
                     UsageRing(readout: readout, showsNumbers: false)
                 }
             }

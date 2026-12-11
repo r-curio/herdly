@@ -23,7 +23,7 @@ The notch stays visible in every app, including Codex itself. Desktop completion
 
 - **Agents:** the Codex desktop app, Codex CLI, Claude Code in a terminal, and Claude Code sessions in Claude Desktop's Code tab, all local. Each agent has its own switch and reversible setup in Settings › Agents.
 - **Terminals:** Ghostty, iTerm2, Terminal.app and WezTerm tabs, Rex blocks, Herdr app terminals, and tmux, Zellij and herdr panes running inside them, each switched on in Settings › Terminals. Open returns to the exact tab or pane; when it can't be reached exactly (a split, colliding titles), Open raises the terminal app instead and never picks an arbitrary tab.
-- **Notch:** one notch on the active display, fused under the camera housing: a sprite per session that steps while it works, a to-check badge, each agent's usage limits (five-hour, weekly, both or neither, chosen per agent in Settings › General › Usage), and a prioritized queue on hover.
+- **Notch:** one notch on the active display, fused under the camera housing: a sprite per session that steps while it works, a to-check badge, each agent's usage limits for the account you choose (off until you turn them on per agent in Settings › General › Usage), and a prioritized queue on hover.
 - **Approvals:** Codex CLI and Claude Code approvals use one receipt-bound allow-once or deny decision with a 30-second handoff and never decide on their own; Codex desktop approvals stay native until their transport and handoff policy are proven.
 - **Questions:** answer Codex and Claude questions from the notch through a supported route, with a fresh check that the question is still pending.
 - **Completions:** short completion notifications, a sound with mute, and acknowledgments preserved locally.

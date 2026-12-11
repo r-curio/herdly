@@ -94,6 +94,8 @@ Use `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, and `won
 
 Run from the repository root. The local checks below are the required gate for merges and release candidates. [CI](.github/workflows/macos.yml) is optional: when a run is available, report its result accurately, but an unavailable or unstarted run does not block work.
 
+On a Mac with only the Command Line Tools, `swift test` and `sh scripts/build-app.sh` need the SDK and plugin settings in [Contributing](CONTRIBUTING.md#requirements). Report a full-suite failure with its failing assertion and the load average; a later pass does not cancel it.
+
 | Purpose | Command |
 | --- | --- |
 | Core suite | `swift test` |
@@ -103,7 +105,7 @@ Run from the repository root. The local checks below are the required gate for m
 | Packaged-app smoke check | `output/Herdly.app/Contents/MacOS/Herdly --smoke-test` |
 | Whitespace check | `git diff --check` |
 
-Use Swift Testing (`import Testing`, `@Test`, `#expect`) and existing fixtures. Test observable behavior: duplicate/reordered events, exact identity isolation, deadline boundaries, late decisions, malformed records, restart recovery, and unavailable targets as relevant. Prefer explicit clocks and temporary directories over sleeps or real user state.
+Use Swift Testing (`import Testing`, `@Test`, `#expect`) and existing fixtures. Test observable behavior: duplicate/reordered events, exact identity isolation, deadline boundaries, late decisions, malformed records, restart recovery, and unavailable targets as relevant. Prefer explicit clocks and temporary directories over sleeps or real user state. A test that starts a process takes its limits from `ChildProcessTiming`, because a start can stall for many seconds.
 
 For Swift behavior changes, run focused checks while iterating and `swift test` before handoff. For app/helper/resources or packaging changes, build and run applicable packaging/smoke checks. For documentation-only changes, verify claims, links, commands against source scripts, and the diff; a full app build is unnecessary.
 

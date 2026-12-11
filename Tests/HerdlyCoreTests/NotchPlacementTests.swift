@@ -559,8 +559,8 @@ private func runs(_ readout: UsageStripReadout) -> String {
     // VoiceOver keeps today's wording, both windows per source, in today's order.
     #expect(rings.flatMap(\.spokenLabels) == ["Claude five-hour limit 61% used", "Claude seven-day limit 18% used",
                                               "Codex five-hour limit 36% used", "Codex weekly limit 58% used"])
-    // Only Codex reporting: one ring.
-    #expect(UsageStripReadouts.make(codex: bothCodex, claude: nil).map(\.source) == [.codex])
+    // Only Codex switched on: one ring.
+    #expect(UsageStripReadouts.make(codex: bothCodex, claude: nil, claudeWindows: off).map(\.source) == [.codex])
 }
 
 @Test func usageRingFillsClampAndUnknownIsNeverZero() {
@@ -574,36 +574,36 @@ private func runs(_ readout: UsageStripReadout) -> String {
     #expect(CodexUsageWindow(usedPercent: 140, resetsAt: 1).percentText == "100%")
     #expect(ClaudeUsageWindow(usedPercentage: 61.6, resetsAt: 1).percentText == "62%")
     // A 0% reading is a known window with an empty fill, not the unknown dash.
-    let zero = UsageStripReadouts.make(codex: CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 0, resetsAt: 1_000), fiveHour: nil), claude: nil)
+    let zero = UsageStripReadouts.make(codex: CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 0, resetsAt: 1_000), fiveHour: nil), claude: nil, claudeWindows: off)
     #expect(zero.map(\.showsDash) == [false])
     #expect(zero.map(runs) == ["0%"])
     // With no reading Codex's ring is still there: an empty outer track and a dim dash.
-    let none = UsageStripReadouts.make(codex: nil, claude: nil)
+    let none = UsageStripReadouts.make(codex: nil, claude: nil, claudeWindows: off)
     #expect(none == [UsageStripReadout(source: .codex, fiveHour: .notReported, weekly: .unknown, weeklyWindow: .weekly)])
     #expect(none[0].showsDash)
     #expect(none.map(runs) == ["[—]"])
     #expect(none.flatMap(\.spokenLabels) == ["Codex weekly limit unknown"])
     // A five-hour reading with the week unknown: a dim dash for the week, still one trailing percent.
     let weekUnknown = UsageStripReadouts.make(codex: CodexUsageReading(weekly: nil, fiveHour: CodexUsageWindow(usedPercent: 40, resetsAt: 1_000)),
-                                              claude: nil)
+                                              claude: nil, claudeWindows: off)
     #expect(weekUnknown.map(runs) == ["40[/][—]%"])
     // Collapsed, the empty outer track still carries the dash, so the unknown week never reads as 0%.
     #expect(weekUnknown[0].showsDash)
     // A window that is not reported is no ring, so it needs no dash.
     let weeklyPlan = UsageStripReadouts.make(codex: CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 0, resetsAt: 1_000), fiveHour: nil),
-                                             claude: nil)
+                                             claude: nil, claudeWindows: off)
     #expect(weeklyPlan[0].showsDash == false)
 }
 
 @Test func usageRingLeavesOutWindowsThatAreNotReported() {
     // Some Codex plans report only the week: no inner ring at all, and just that number open.
-    let weeklyPlan = UsageStripReadouts.make(codex: CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 58, resetsAt: 1_000), fiveHour: nil), claude: nil)
+    let weeklyPlan = UsageStripReadouts.make(codex: CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 58, resetsAt: 1_000), fiveHour: nil), claude: nil, claudeWindows: off)
     #expect(weeklyPlan[0].fiveHour == .notReported && weeklyPlan[0].weekly == .known(UsageShare(usedPercent: 58)))
     #expect(weeklyPlan.map(runs) == ["58%"])
-    // Claude reporting only its five-hour window: an inner ring and no outer one.
+    // Claude with only its five-hour window chosen: an inner ring and no outer one.
     let fiveOnly = ClaudeUsageReading(sourceScope: "/a", sessionID: nil, fiveHour: ClaudeUsageWindow(usedPercentage: 7, resetsAt: 1_000),
                                       sevenDay: nil, observedAt: 1)
-    let claude = UsageStripReadouts.make(codex: nil, claude: fiveOnly)[0]
+    let claude = UsageStripReadouts.make(codex: nil, claude: fiveOnly, claudeWindows: fiveHourOnly)[0]
     #expect(claude.source == .claude && claude.weekly == .notReported && claude.fiveHour == .known(UsageShare(usedPercent: 7)))
     #expect(runs(claude) == "7%")
     #expect(claude.spokenLabels == ["Claude five-hour limit 7% used"])
@@ -615,11 +615,12 @@ private func runs(_ readout: UsageStripReadout) -> String {
     #expect(weekly.map(\.weeklyWindow) == [.weekly, .weekly])
     #expect(weekly.map(runs) == ["18%", "58%"])
     #expect(weekly.flatMap(\.spokenLabels) == ["Claude weekly limit 18% used", "Codex weekly limit 58% used"])
-    // A Claude reading with only a five-hour window has nothing left to show.
+    // Both agents follow one rule: a chosen week with no reading is an empty track and a dash, never a lost ring.
     let fiveOnly = ClaudeUsageReading(sourceScope: "/a", sessionID: nil, fiveHour: ClaudeUsageWindow(usedPercentage: 7, resetsAt: 1_000),
                                       sevenDay: nil, observedAt: 1)
-    #expect(UsageStripReadouts.make(codex: nil, claude: fiveOnly, claudeWindows: weeklyOnly, codexWindows: weeklyOnly).map(\.source) == [.codex])
-    #expect(UsageStripReadouts.make(codex: nil, claude: nil, claudeWindows: weeklyOnly, codexWindows: weeklyOnly).flatMap(\.spokenLabels) == ["Codex weekly limit unknown"])
+    #expect(UsageStripReadouts.make(codex: nil, claude: fiveOnly, claudeWindows: weeklyOnly, codexWindows: weeklyOnly).map(\.weekly) == [.unknown, .unknown])
+    #expect(UsageStripReadouts.make(codex: nil, claude: nil, claudeWindows: weeklyOnly, codexWindows: weeklyOnly).flatMap(\.spokenLabels)
+            == ["Claude weekly limit unknown", "Codex weekly limit unknown"])
 }
 
 @Test func eachAgentsRingDrawsOnlyItsChosenWindows() {
@@ -640,7 +641,7 @@ private func runs(_ readout: UsageStripReadout) -> String {
     #expect(UsageStripReadouts.make(codex: bothCodex, claude: bothClaude, codexWindows: off).map(\.source) == [.claude])
     #expect(UsageStripReadouts.make(codex: nil, claude: nil, claudeWindows: off, codexWindows: off).isEmpty)
     // Codex's five-hour window chosen alone before any reading: an empty inner track and a dash, never 0%.
-    let unread = UsageStripReadouts.make(codex: nil, claude: nil, codexWindows: fiveHourOnly)
+    let unread = UsageStripReadouts.make(codex: nil, claude: nil, claudeWindows: off, codexWindows: fiveHourOnly)
     #expect(unread == [UsageStripReadout(source: .codex, fiveHour: .unknown, weekly: .notReported, weeklyWindow: .weekly)])
     #expect(unread[0].showsDash && unread.map(runs) == ["[—]"])
 }
@@ -658,15 +659,15 @@ private func runs(_ readout: UsageStripReadout) -> String {
     #expect(fiveHourOnly.shown(fiveHourAvailable: false) == off)
     #expect(UsageWindows.both.shown(fiveHourAvailable: true) == .both)
     // Chosen alone on such a plan, Codex shows no ring.
-    #expect(UsageStripReadouts.make(codex: weeklyPlan, claude: nil,
+    #expect(UsageStripReadouts.make(codex: weeklyPlan, claude: nil, claudeWindows: off,
                                     codexWindows: fiveHourOnly.shown(fiveHourAvailable: false)).isEmpty)
 }
 
 @Test func collapsedUsageWingIsTheMinimumWhateverTheSourcesReport() {
     let both = UsageStripReadouts.make(codex: bothCodex, claude: bothClaude)
     #expect(UsageStripReadouts.collapsedWingWidth(both) == NotchPlacement.trailingWing) // 18 + 8 + 18 + 8 inset
-    #expect(UsageStripReadouts.collapsedWingWidth(UsageStripReadouts.make(codex: bothCodex, claude: nil)) == NotchPlacement.trailingWing)
-    #expect(UsageStripReadouts.collapsedWingWidth(UsageStripReadouts.make(codex: nil, claude: nil)) == NotchPlacement.trailingWing)
+    #expect(UsageStripReadouts.collapsedWingWidth(UsageStripReadouts.make(codex: bothCodex, claude: nil, claudeWindows: off)) == NotchPlacement.trailingWing)
+    #expect(UsageStripReadouts.collapsedWingWidth(UsageStripReadouts.make(codex: nil, claude: nil, claudeWindows: off)) == NotchPlacement.trailingWing)
     #expect(UsageStripReadouts.collapsedWingWidth([]) == NotchPlacement.trailingWing) // Both agents off
     #expect(UsageStripReadouts.collapsedWingWidth(UsageStripReadouts.make(codex: bothCodex, claude: bothClaude,
                                                                           claudeWindows: off, codexWindows: off)) == NotchPlacement.trailingWing)
@@ -675,7 +676,7 @@ private func runs(_ readout: UsageStripReadout) -> String {
     let weekUnknown = CodexUsageReading(weekly: nil, fiveHour: CodexUsageWindow(usedPercent: 40, resetsAt: 1_000))
     #expect(UsageStripReadouts.collapsedWingWidth(UsageStripReadouts.make(codex: weekUnknown, claude: bothClaude)) == 64)
     // A dash beside no other ring fits the minimum.
-    #expect(UsageStripReadouts.collapsedWingWidth(UsageStripReadouts.make(codex: weekUnknown, claude: nil)) == NotchPlacement.trailingWing)
+    #expect(UsageStripReadouts.collapsedWingWidth(UsageStripReadouts.make(codex: weekUnknown, claude: nil, claudeWindows: off)) == NotchPlacement.trailingWing)
     #expect(UsageStripReadouts.wingWidth(both, expanded: false) == NotchPlacement.trailingWing)
 }
 
@@ -684,7 +685,7 @@ private func runs(_ readout: UsageStripReadout) -> String {
     let both = UsageStripReadouts.make(codex: bothCodex, claude: bothClaude)
     #expect(UsageStripReadouts.openWingWidth(both) == 148) // 2 × (18 + 5 + 40.8) + 12 + 8
     #expect(UsageStripReadouts.wingWidth(both, expanded: true) == 148)
-    #expect(UsageStripReadouts.openWingWidth(UsageStripReadouts.make(codex: bothCodex, claude: nil)) == 72)
+    #expect(UsageStripReadouts.openWingWidth(UsageStripReadouts.make(codex: bothCodex, claude: nil, claudeWindows: off)) == 72)
     // Weekly only: one "99%" per ring.
     #expect(UsageStripReadouts.openWingWidth(UsageStripReadouts.make(codex: bothCodex, claude: bothClaude, claudeWindows: weeklyOnly, codexWindows: weeklyOnly)) == 107)
     // Mixed: Claude "99%" beside Codex "99/99%": (18 + 5 + 20.4) + 12 + (18 + 5 + 40.8) + 8.
@@ -696,18 +697,18 @@ private func runs(_ readout: UsageStripReadout) -> String {
     #expect(UsageStripReadouts.openWingWidth([]) == NotchPlacement.trailingWing)
     // Single digits keep the two-digit room, so the panel holds still as the numbers change.
     let low = UsageStripReadouts.make(codex: CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 1, resetsAt: 1_000),
-                                                               fiveHour: CodexUsageWindow(usedPercent: 2, resetsAt: 1_000)), claude: nil)
+                                                               fiveHour: CodexUsageWindow(usedPercent: 2, resetsAt: 1_000)), claude: nil, claudeWindows: off)
     #expect(UsageStripReadouts.openWingWidth(low) == 72)
     // A spent window's "100" takes one glyph more.
     let spent = UsageStripReadouts.make(codex: CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 30, resetsAt: 1_000),
-                                                                 fiveHour: CodexUsageWindow(usedPercent: 100, resetsAt: 1_000)), claude: nil)
+                                                                 fiveHour: CodexUsageWindow(usedPercent: 100, resetsAt: 1_000)), claude: nil, claudeWindows: off)
     #expect(UsageStripReadouts.openWingWidth(spent) == 79) // 18 + 5 + 7 × 6.8 + 8
     // The unknown week is one dash: "40/—%".
     let weekUnknown = UsageStripReadouts.make(codex: CodexUsageReading(weekly: nil, fiveHour: CodexUsageWindow(usedPercent: 40, resetsAt: 1_000)),
-                                              claude: nil)
+                                              claude: nil, claudeWindows: off)
     #expect(UsageStripReadouts.openWingWidth(weekUnknown) == 65) // 18 + 5 + 5 × 6.8 + 8
     // An unknown ring and Hidden keep the minimum.
-    #expect(UsageStripReadouts.openWingWidth(UsageStripReadouts.make(codex: nil, claude: nil)) == NotchPlacement.trailingWing)
+    #expect(UsageStripReadouts.openWingWidth(UsageStripReadouts.make(codex: nil, claude: nil, claudeWindows: off)) == NotchPlacement.trailingWing)
     #expect(UsageStripReadouts.openWingWidth([]) == NotchPlacement.trailingWing)
 }
 

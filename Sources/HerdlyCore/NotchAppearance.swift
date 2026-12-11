@@ -34,6 +34,7 @@ public struct UsageWindows: Equatable, Sendable, RawRepresentable {
     public var weekly: Bool
 
     public static let both = UsageWindows(fiveHour: true, weekly: true)
+    public static let none = UsageWindows(fiveHour: false, weekly: false)
 
     public init(fiveHour: Bool, weekly: Bool) {
         self.fiveHour = fiveHour

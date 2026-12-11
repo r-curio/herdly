@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import HerdlyCore
+@testable import HerdlyApp
 
 @Test func setupPreviewRequiresConfigureAndPreservesExistingHooks() throws {
     let capabilities = CodexCapabilities(cli: true, desktop: true, ghostty: true, supported: true)
@@ -650,4 +651,329 @@ func setupMigratesLegacyHerdlyTimeoutWithoutAddingDuplicateHandlers(legacyTimeou
                    "[[skills.config]]\npath = \"a\"\npath = \"b\"\n", "[[]]\n", "[[skills.config]\n", "[[bad key]]\n"] {
         #expect(!CodexSetupPlanner.isSafeTOML(config), "\(config)")
     }
+}
+
+// MARK: - Configurations Herdly did not write (#422)
+
+private struct ForeignCodex {
+    static let capabilities = CodexCapabilities(cli: true, desktop: true, ghostty: true, supported: true)
+    static let hooks = Data(#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/keep"}]}]}}"#.utf8)
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("herdly-foreign-codex-" + UUID().uuidString)
+    let roots: CodexSetupRoots
+    let installer = CodexSetupInstaller()
+
+    init(config: String, hooks: Data = Self.hooks) throws {
+        let support = root.appendingPathComponent("Herdly")
+        roots = CodexSetupRoots(configDirectory: root.appendingPathComponent("codex"), helperDirectory: support,
+                                eventsDirectory: support.appendingPathComponent("events"))
+        try FileManager.default.createDirectory(at: roots.configDirectory, withIntermediateDirectories: true)
+        try Data(config.utf8).write(to: roots.configURL)
+        try hooks.write(to: roots.hooksURL)
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: root) }
+    var config: String { get throws { String(decoding: try Data(contentsOf: roots.configURL), as: UTF8.self) } }
+    var hooks: Data { get throws { try Data(contentsOf: roots.hooksURL) } }
+
+    func plan() throws -> CodexSetupPlan {
+        CodexSetupPlanner.plan(capabilities: Self.capabilities, config: try config, hooks: try hooks,
+                               helperPath: roots.helperURL, eventsPath: roots.eventsDirectory, hooksPath: roots.hooksURL)
+    }
+
+    @discardableResult func install(_ plan: CodexSetupPlan? = nil) throws -> CodexConnectionStatus {
+        try installer.install(plan ?? self.plan(), roots: roots, helper: Data("helper".utf8), capabilities: Self.capabilities)
+    }
+
+    func status() -> CodexConnectionStatus { installer.status(roots: roots, capabilities: Self.capabilities) }
+
+    /// Everything on disk: each path with its bytes, or a link's destination.
+    func files() throws -> [String: Data] { try filesOnDisk(root) }
+}
+
+private func filesOnDisk(_ root: URL) throws -> [String: Data] {
+    var result: [String: Data] = [:]
+    for path in try FileManager.default.subpathsOfDirectory(atPath: root.path) {
+        let full = root.appendingPathComponent(path).path
+        if let link = try? FileManager.default.destinationOfSymbolicLink(atPath: full) { result[path] = Data("-> \(link)".utf8) }
+        else { result[path] = FileManager.default.contents(atPath: full) ?? Data() }
+    }
+    return result
+}
+
+private func lineCount(_ text: String, _ line: String) -> Int { text.components(separatedBy: "\n").filter { $0 == line }.count }
+
+@Test(arguments: [
+    // An existing status line, and comments everywhere TOML allows one.
+    "# mine\nmodel = \"gpt\" # why\n\n[tui] # display\n# left to right\nstatus_line = [\"model\", \"git-branch\"] # \"#\" here\n\n[features] # flags\nmemories = true\n",
+    "[tui]\nstatus_line = [\n  \"model\",\n  \"git-branch\"\n]\n",
+    // The title Herdly needs, already there with a note.
+    "[tui]\nterminal_title = [\"session-id\"] # mine\n",
+    // Tables in an unusual order, spacing, and no final newline.
+    "[mcp_servers.x]\nurl = \"u\"\n\n[features]\n  memories   =   true\n\n[tui.extra]\na = 1\n\n[tui]\ntheme = \"dark\"",
+    // Tables written as dotted keys, which can't also have a header.
+    "model = \"gpt\"\ntui.theme = \"dark\"\nfeatures.memories = true\n\n[projects.\"/a\"]\ntrust_level = \"trusted\"\n",
+    // Another table's dotted key is not Codex's own setting.
+    "[profiles.work]\nfeatures.hooks = true\ntui.terminal_title = [\"project\"]\n"
+])
+func codexSetupKeepsAForeignConfigThroughInstallReinstallAndRemoval(original: String) throws {
+    let codex = try ForeignCodex(config: original)
+    defer { codex.remove() }
+    #expect(try codex.install().isAwaitingRestart)
+    let installed = try codex.config, installedHooks = try codex.hooks
+    for line in original.components(separatedBy: "\n") where !line.isEmpty {
+        #expect(lineCount(installed, line) >= lineCount(original, line), "lost: \(line)")
+    }
+    #expect(CodexSetupValidator.hasSessionTitle(in: installed) && CodexSetupValidator.hasHooksEnabled(in: installed))
+    for table in ["[tui]", "[features]"] {
+        let headers = installed.components(separatedBy: "\n").filter { $0.hasPrefix(table) }.count
+        #expect(headers == (original.contains("\ntui.theme") ? 0 : 1))
+    }
+
+    // Installing again changes nothing.
+    #expect(try !codex.plan().requiresConfigure)
+    try codex.install()
+    #expect(try codex.config == installed && codex.hooks == installedHooks)
+
+    // Removal after someone else's edit keeps every line but Herdly's.
+    let edit = "\n[added.later]\na = 1\n"
+    try Data((installed + edit).utf8).write(to: codex.roots.configURL)
+    #expect(try codex.installer.undo(roots: codex.roots) == .notConfigured)
+    let meaningful = { (text: String) in text.components(separatedBy: "\n").filter { !$0.isEmpty } }
+    #expect(try meaningful(codex.config) == meaningful(original + edit))
+
+    // Removal of untouched files restores them byte for byte.
+    try Data(original.utf8).write(to: codex.roots.configURL)
+    try codex.install()
+    #expect(try codex.installer.undo(roots: codex.roots) == .notConfigured)
+    #expect(try codex.config == original && codex.hooks == ForeignCodex.hooks)
+}
+
+@Test(arguments: [
+    // Another terminal title.
+    "[tui]\nterminal_title = [\"project\"]\n", "tui.terminal_title = [\"project\"]\n",
+    // Other spellings of what Herdly writes: adding its own would duplicate them.
+    "[ tui ]\ntheme = \"dark\"\n", "[\"tui\"]\ntheme = \"dark\"\n", "['features']\na = true\n", "[tui]\n\"terminal_title\" = [\"x\"]\n",
+    "\"tui\".theme = \"dark\"\n", "[hooks.state.'/x:stop:0:0']\ntrusted_hash = \"sha256:a\"\n",
+    // Windows line endings, which read as one long line.
+    "# mine\r\n[tui]\r\ntheme = \"dark\"\r\n",
+    // Cut off partway.
+    "model = \"gp", "[tui]\nstatus_line = [\"model\",", "[tui]\nstatus_line = [\n  \"model\",\n", "[tu", "[tui]\nterminal_ti"
+])
+func codexSetupRefusesAConfigItCannotEditAndWritesNothing(original: String) throws {
+    let codex = try ForeignCodex(config: original)
+    defer { codex.remove() }
+    let before = try codex.files()
+    let plan = try codex.plan()
+    #expect(plan.status != .ready && !plan.requiresConfigure)
+    #expect(throws: CodexSetupError.self) { try codex.install(plan) }
+    #expect(try codex.files() == before)
+}
+
+@Test(arguments: ["{\"hooks\":{\"Stop\":[", "", "// mine\n{\"hooks\":{}}", "{\"hooks\":{} /* mine */}"])
+func codexSetupRefusesPartialOrCommentedHooks(hooks: String) throws {
+    let codex = try ForeignCodex(config: "", hooks: Data(hooks.utf8))
+    defer { codex.remove() }
+    let before = try codex.files()
+    #expect(try codex.plan().status == .malformed("Codex hooks.json is not valid JSON and was not changed."))
+    #expect(throws: CodexSetupError.self) { try codex.install() }
+    #expect(try codex.files() == before)
+}
+
+@Test func codexSetupKeepsForeignHooksInTheirPositionWhateverTheirKeyOrder() throws {
+    let original = Data(#"{"version":1,"hooks":{"Stop":[{"hooks":[],"matcher":"none"},{"hooks":[{"timeout":4,"command":"/keep","type":"command","note":"x"}],"matcher":"a"}],"Other":[]},"a":null}"#.utf8)
+    let codex = try ForeignCodex(config: "", hooks: original)
+    defer { codex.remove() }
+    try codex.install()
+    let installed = try #require(JSONSerialization.jsonObject(with: codex.hooks) as? [String: Any])
+    let source = try #require(JSONSerialization.jsonObject(with: original) as? [String: Any])
+    let stop = try #require((installed["hooks"] as? [String: Any])?["Stop"] as? [[String: Any]])
+    let sourceStop = try #require((source["hooks"] as? [String: Any])?["Stop"] as? [[String: Any]])
+    // Codex keys hook trust by position, so someone else's groups must not move.
+    #expect(NSArray(array: Array(stop.prefix(2))) == NSArray(array: sourceStop))
+    let bytes = try codex.hooks
+    try codex.install()
+    #expect(try codex.hooks == bytes)
+
+    // Rewritten by another tool with different formatting, then removed.
+    try JSONSerialization.data(withJSONObject: installed).write(to: codex.roots.hooksURL)
+    #expect(try codex.installer.undo(roots: codex.roots) == .notConfigured)
+    let left = try #require(JSONSerialization.jsonObject(with: codex.hooks) as? [String: Any])
+    #expect(NSDictionary(dictionary: left) == NSDictionary(dictionary: source))
+}
+
+@Test func codexRemovalAndReinstallLeaveHalfWrittenFilesAlone() throws {
+    let codex = try ForeignCodex(config: "model = \"gpt\"\n")
+    defer { codex.remove() }
+    try codex.install()
+    let config = try codex.config, hooks = try codex.hooks
+    for partial in [String(config.dropLast(8)), config + "[mcp_ser", config + "[a]\nb = ", config + "[a]\nb = [1,", config + "\nkey"] {
+        try Data(partial.utf8).write(to: codex.roots.configURL)
+        let before = try codex.files()
+        #expect(throws: CodexSetupError.conflict("Codex config.toml ends partway through a line; undo made no changes.")) {
+            try codex.installer.undo(roots: codex.roots)
+        }
+        #expect(throws: CodexSetupError.self) { try codex.install() }
+        #expect(try codex.files() == before)
+    }
+    try Data(config.utf8).write(to: codex.roots.configURL)
+    try hooks.prefix(hooks.count / 2).write(to: codex.roots.hooksURL)
+    let before = try codex.files()
+    #expect(throws: CodexSetupError.conflict("Codex hooks.json is not valid JSON; undo made no changes.")) {
+        try codex.installer.undo(roots: codex.roots)
+    }
+    #expect(throws: CodexSetupError.self) { try codex.install() }
+    #expect(try codex.files() == before)
+}
+
+/// TOML that setup can't edit, added after setup, must not stop Herdly removing its own lines.
+@Test(arguments: ["\n[mcp_servers.x]\nenv = { A = \"b\" }", "\n[a]\nb = [\n  1,\n]", "\n[a]\nb = \"\"\"\ntext\n\"\"\"", "\n[a] # note"])
+func codexRemovalWorksBesideTOMLSetupCannotEdit(added: String) throws {
+    let codex = try ForeignCodex(config: "model = \"gpt\"\n")
+    defer { codex.remove() }
+    try codex.install()
+    try Data((codex.config + added).utf8).write(to: codex.roots.configURL)
+    #expect(try codex.installer.undo(roots: codex.roots) == .notConfigured)
+    let left = try codex.config
+    #expect(left.hasPrefix("model = \"gpt\"\n") && left.hasSuffix(added + "\n"))
+    #expect(!left.contains("terminal_title") && !left.contains("trusted_hash"))
+}
+
+@Test(arguments: ["config.toml", "hooks.json"], [true, false])
+func codexSetupRefusesASymlinkedFileAndSaysSo(name: String, targetExists: Bool) throws {
+    let codex = try ForeignCodex(config: "model = \"gpt\"\n")
+    defer { codex.remove() }
+    let manager = FileManager.default
+    let file = codex.roots.configDirectory.appendingPathComponent(name), target = codex.root.appendingPathComponent("dotfiles-" + name)
+    let reason = "\(name) is a symbolic link, which Herdly doesn't edit; it was not changed."
+    func link() throws {
+        try manager.moveItem(at: file, to: target)
+        try manager.createSymbolicLink(at: file, withDestinationURL: target)
+        if !targetExists { try manager.removeItem(at: target) }
+    }
+
+    let plan = try codex.plan()
+    try link()
+    var before = try codex.files()
+    #expect(throws: CodexSetupError.conflict(reason)) { try codex.install(plan) }
+    #expect(try codex.files() == before)
+    let snapshot = CodexSetupDetection.setupSnapshot(roots: codex.roots, capabilities: ForeignCodex.capabilities)
+    #expect(snapshot.plan == nil && snapshot.status == .malformed(reason))
+
+    // Linked after setup: re-install and removal refuse too.
+    try manager.removeItem(at: file)
+    try? manager.removeItem(at: target)
+    try Data((name == "config.toml" ? "model = \"gpt\"\n" : "{}").utf8).write(to: file)
+    try codex.install()
+    let again = try codex.plan()
+    try link()
+    before = try codex.files()
+    #expect(codex.status() == .malformed(reason))
+    #expect(throws: CodexSetupError.conflict(reason)) { try codex.install(again) }
+    #expect(throws: CodexSetupError.conflict(reason)) { try codex.installer.undo(roots: codex.roots) }
+    #expect(throws: CodexSetupError.conflict(reason)) { try codex.installer.undo(roots: codex.roots, allowingMissingFiles: true) }
+    #expect(try codex.files() == before)
+}
+
+@Test func codexSetupAcceptsAnEmptyConfigAndRemovalLeavesItEmpty() throws {
+    let codex = try ForeignCodex(config: "")
+    defer { codex.remove() }
+    let snapshot = CodexSetupDetection.setupSnapshot(roots: codex.roots, capabilities: ForeignCodex.capabilities)
+    #expect(snapshot.status == .notConfigured)
+    #expect(try codex.install(#require(snapshot.plan)).isAwaitingRestart)
+    #expect(try codex.installer.undo(roots: codex.roots) == .notConfigured)
+    #expect(FileManager.default.fileExists(atPath: codex.roots.configURL.path))
+    #expect(try codex.config.isEmpty)
+}
+
+@Test func codexSetupStillNamesADirectory() throws {
+    let codex = try ForeignCodex(config: "")
+    defer { codex.remove() }
+    let plan = try codex.plan()
+    try FileManager.default.removeItem(at: codex.roots.configURL)
+    try FileManager.default.createDirectory(at: codex.roots.configURL, withIntermediateDirectories: false)
+    #expect(throws: CodexSetupError.conflict("config.toml is a directory; it was not changed.")) { try codex.install(plan) }
+}
+
+@Test func codexSetupWorksInASymlinkedFolderAndKeepsTheFileMode() throws {
+    let codex = try ForeignCodex(config: "model = \"gpt\"\n")
+    defer { codex.remove() }
+    let manager = FileManager.default
+    try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: codex.roots.configURL.path)
+    let target = codex.root.appendingPathComponent("dotfiles")
+    try manager.moveItem(at: codex.roots.configDirectory, to: target)
+    try manager.createSymbolicLink(at: codex.roots.configDirectory, withDestinationURL: target)
+    #expect(try codex.install().isAwaitingRestart)
+    #expect(try manager.attributesOfItem(atPath: codex.roots.configURL.path)[.posixPermissions] as? Int == 0o600)
+    #expect(try codex.installer.undo(roots: codex.roots) == .notConfigured)
+    #expect(try codex.config == "model = \"gpt\"\n" && codex.hooks == ForeignCodex.hooks)
+    #expect(try manager.attributesOfItem(atPath: codex.roots.configURL.path)[.posixPermissions] as? Int == 0o600)
+    #expect(try manager.destinationOfSymbolicLink(atPath: codex.roots.configDirectory.path) == target.path)
+}
+
+private func editRecord(_ url: URL, _ edit: (inout [String: Any]) -> Void) throws {
+    var record = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    edit(&record)
+    try JSONSerialization.data(withJSONObject: record).write(to: url)
+}
+
+private func recordVersion(_ url: URL) throws -> Int? {
+    try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])["formatVersion"] as? Int
+}
+
+@Test func codexReadsARecordFromBeforeFormatsWereNumbered() throws {
+    let codex = try ForeignCodex(config: "model = \"gpt\"\n")
+    defer { codex.remove() }
+    try codex.install()
+    #expect(try recordVersion(codex.roots.stateURL) == 1)
+    try editRecord(codex.roots.stateURL) { $0["formatVersion"] = nil }
+    #expect(codex.status().isAwaitingRestart)
+    #expect(try codex.installer.refreshHelper(roots: codex.roots, helper: Data("newer".utf8)) == .updated)
+    #expect(try recordVersion(codex.roots.stateURL) == 1)
+    try editRecord(codex.roots.stateURL) { $0["formatVersion"] = nil }
+    #expect(try codex.installer.undo(roots: codex.roots) == .notConfigured)
+    #expect(try codex.config == "model = \"gpt\"\n" && codex.hooks == ForeignCodex.hooks)
+}
+
+@Test(arguments: ["2", "0", "\"next\""], [true, false])
+func codexChangesNothingForAnUnknownRecordFormat(version: String, sameFields: Bool) throws {
+    let codex = try ForeignCodex(config: "model = \"gpt\"\n")
+    defer { codex.remove() }
+    try codex.install()
+    if sameFields {
+        let value = try JSONSerialization.jsonObject(with: Data(version.utf8), options: .fragmentsAllowed)
+        try editRecord(codex.roots.stateURL) { $0["formatVersion"] = value }
+    } else {
+        try Data("{\"formatVersion\":\(version),\"other\":true}".utf8).write(to: codex.roots.stateURL)
+    }
+    // With its helper gone too, nothing but the record stops Configure from starting over.
+    try FileManager.default.removeItem(at: codex.roots.helperURL)
+    try Data((codex.config + "\n[added]\na = 1\n").utf8).write(to: codex.roots.configURL)
+    let before = try codex.files()
+    let number = Int(version).map { " (\($0))" } ?? ""
+    let message = "Herdly's Codex setup record has a format this version of Herdly doesn't know\(number); nothing was changed. Update Herdly, then try again."
+    #expect(codex.status() == .conflict(message))
+    #expect(throws: CodexSetupError.conflict(message)) { try codex.install() }
+    #expect(throws: CodexSetupError.conflict(message)) { try codex.installer.undo(roots: codex.roots) }
+    #expect(try codex.installer.refreshHelper(roots: codex.roots, helper: Data("newer".utf8)) == .skipped(message))
+    #expect(try codex.files() == before)
+}
+
+/// The support folder was deleted without disconnecting, so the hooks are Herdly's but no record says so.
+/// Connecting again and then disconnecting must not put them back as if they were the user's.
+@Test(arguments: [true, false])
+func codexRemovalAfterALostRecordLeavesNoHerdlyHooks(configChangesLater: Bool) throws {
+    let codex = try ForeignCodex(config: "model = \"gpt\"\n")
+    defer { codex.remove() }
+    try codex.install()
+    try FileManager.default.removeItem(at: codex.roots.helperDirectory)
+    #expect(try codex.install().isAwaitingRestart)
+    // A repair in between keeps the same baseline.
+    try FileManager.default.removeItem(at: codex.roots.helperURL)
+    try codex.install()
+    if configChangesLater { try Data((codex.config + "\n[added]\na = 1\n").utf8).write(to: codex.roots.configURL) }
+    #expect(try codex.installer.undo(roots: codex.roots) == .notConfigured)
+    let hooks = try #require(JSONSerialization.jsonObject(with: codex.hooks) as? [String: Any])
+    let source = try #require(JSONSerialization.jsonObject(with: ForeignCodex.hooks) as? [String: Any])
+    #expect(NSDictionary(dictionary: hooks) == NSDictionary(dictionary: source))
+    #expect(try codex.config.hasPrefix("model = \"gpt\"\n") && !codex.config.contains("trusted_hash"))
 }

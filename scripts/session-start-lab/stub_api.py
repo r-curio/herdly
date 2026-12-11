@@ -2,7 +2,7 @@
 """A stand-in model API on 127.0.0.1, so lab sessions run real turns with no account.
 
 Anthropic Messages at /v1/messages and OpenAI Responses at /v1/responses. Every reply is "ok", except that a
-prompt containing a word in COMMANDS first asks for that Bash command (Claude only). Prints its port, then one
+prompt containing a word in COMMANDS first asks for that shell command. Prints its port, then one
 line per request: its time and path, and the lab's own `lab-env=` value when a tool result carries one.
 """
 import http.server
@@ -44,10 +44,24 @@ def anthropic_events(body):
     yield "message_stop", {}
 
 
-def responses_events():
+def responses_events(body):
     rid = "resp_lab%d" % time.time_ns()
     item = {"type": "message", "role": "assistant", "id": "msg_lab", "status": "completed",
             "content": [{"type": "output_text", "text": "ok", "annotations": []}]}
+    # Only the last item: a tool's result, or the prompt just sent.
+    last = (body.get("input") or [{}])[-1] if isinstance(body.get("input"), list) else {}
+    text = json.dumps(last.get("content")) if last.get("role") == "user" else ""
+    command = next((value for key, value in COMMANDS.items() if key in text), None)
+    names = [t.get("name") for t in body.get("tools") or []]
+    shell = next((n for n in ("exec_command", "shell_command") if n in names), None)
+    if command and shell:
+        arguments = {"cmd" if shell == "exec_command" else "command": command}
+        if "ASKTOOL" in text:  # Codex asks only when the model requests to leave the sandbox.
+            arguments.update(sandbox_permissions="require_escalated", justification="Lab approval")
+        item = {"type": "function_call", "id": "fc_lab", "call_id": "call_lab%d" % time.time_ns(), "name": shell,
+                "arguments": json.dumps(arguments)}
+    elif command:
+        print(f"{time.time():.3f} NOSHELL {names}", flush=True)
     yield "response.created", {"response": {"id": rid}}
     yield "response.output_item.done", {"output_index": 0, "item": item}
     yield "response.completed", {"response": {"id": rid, "output": [item], "usage": {
@@ -83,7 +97,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 message = dict(events[0][1]["message"], content=[{"type": "text", "text": "ok"}], stop_reason="end_turn")
                 return self.reply(200, json.dumps(message).encode())
         elif path.endswith("/responses"):
-            events = list(responses_events())
+            events = list(responses_events(json.loads(raw)))
         else:
             return self.reply(404, b'{"error":{"type":"not_found_error","message":"lab"}}')
         out = "".join(f"event: {name}\ndata: {json.dumps({'type': name, **data})}\n\n" for name, data in events)

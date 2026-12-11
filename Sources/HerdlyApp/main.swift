@@ -380,30 +380,26 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     /// Checked-out branch by working directory, for the queue row's identity line. Read off the
     /// main actor with each reminder scan; presentation only.
     @Published private(set) var gitBranches: [String: String] = [:]
-    /// Codex's usage windows from the newest rollout, refreshed every scan; nil until one is read.
-    @Published var usage: CodexUsageReading?
-    /// The strip's readings: only windows that have not yet reset are shown.
-    var currentUsage: CodexUsageReading? { usage?.current(now: Date().timeIntervalSince1970) }
-    var currentWeeklyLimit: CodexUsageWindow? { currentUsage?.weekly }
-    /// Claude readings remain keyed by their selected configuration root; values are never merged.
-    @Published var claudeUsage: [String: ClaudeUsageReading] = [:]
-    /// Usage read with the user's Claude login (`Companion+ClaudeAccountUsage.swift`); `.off` unless turned on.
-    @Published var claudeAccountUsage: ClaudeAccountUsage.Status = .off
-    var claudeAccountPoll: Task<Void, Never>?
+    /// Each agent's usage limits (`AgentUsageModel.swift`). Off until `startUsageLimits` loads the saved
+    /// choices, so preview and probe launches read no login.
+    var claudeLimits = AgentUsageModel<ClaudeUsageReading>(makeReader: { { _ in .failed(.signedOut) } })
+    var codexLimits = AgentUsageModel<CodexUsageReading>(makeReader: { { _ in .failed(.signedOut) } })
+    var usageObservations: [AnyCancellable] = []
     /// The strip's usage rings, Claude's then Codex's, from one clock reading so the rings drawn and
-    /// the wing laid out for them agree.
+    /// the wing laid out for them agree. An agent has a ring only while it is on under both
+    /// Settings › Agents and Settings › General › Usage.
     var usageStripReadouts: [UsageStripReadout] {
         let now = Date().timeIntervalSince1970
-        return UsageStripReadouts.make(codex: usage?.current(now: now),
-                                       claude: ClaudeUsageReading.newest(claudeUsageReadings, now: now),
-                                       claudeWindows: appearance.claudeUsage.shown(fiveHourAvailable: claudeHasFiveHourLimit),
-                                       codexWindows: appearance.codexUsage.shown(fiveHourAvailable: codexHasFiveHourLimit))
+        return UsageStripReadouts.make(
+            codex: codexLimits.limits.reading?.current(now: now), claude: claudeLimits.limits.reading?.current(now: now),
+            claudeWindows: claudeLimits.isShown ? appearance.claudeUsage.shown(fiveHourAvailable: claudeHasFiveHourLimit) : .none,
+            codexWindows: codexLimits.isShown ? appearance.codexUsage.shown(fiveHourAvailable: codexHasFiveHourLimit) : .none)
     }
-    /// False once Codex's latest reading shows a plan without a five-hour limit; Settings then
+    /// False once the chosen Codex account's reading shows a plan without a five-hour limit; Settings then
     /// disables Codex's 5-hour box and the strip drops its inner ring (#488).
-    var codexHasFiveHourLimit: Bool { CodexUsageReading.hasFiveHourLimit(usage) }
-    /// The same for Claude, from the newest reading across its roots as Claude reported it (#490).
-    var claudeHasFiveHourLimit: Bool { ClaudeUsageReading.hasFiveHourLimit(claudeUsageReadings) }
+    var codexHasFiveHourLimit: Bool { CodexUsageReading.hasFiveHourLimit(codexLimits.limits.reading) }
+    /// The same for Claude (#490).
+    var claudeHasFiveHourLimit: Bool { ClaudeUsageReading.hasFiveHourLimit(claudeLimits.limits.reading) }
     /// `--reminder-rollouts <path>` points lab runs at a copy of Codex's sessions tree.
     nonisolated static var rolloutRoot: URL {
         argumentValue(for: "--reminder-rollouts").map { URL(fileURLWithPath: $0) }
@@ -1219,7 +1215,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
         startTerminalApp()
         startWezTerm()
         startRex()
-        startClaudeAccountUsage()
+        startUsageLimits()
         startHerdrApp()
         let stored = defaults.object(forKey: Companion.ghosttyEnabledKey) as? Bool
         if stored == true {
@@ -1665,10 +1661,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
             guard root.capabilities.supported else { return nil }
             return (root.url.standardizedFileURL, root.capabilities)
         }
-        let claudeUsageRoots = claude.roots.compactMap { root -> (scope: String, directory: URL)? in
-            guard root.usageInstalled, !root.usagePath.isEmpty else { return nil }
-            return (root.url.standardizedFileURL.path, URL(fileURLWithPath: root.usagePath, isDirectory: true))
-        }
         let branchDirectories = Set(agentQueue.items(at: observationNow).compactMap(rowDirectory(for:)))
         let rolloutCache = rolloutCache
         let hookCache = hookCache
@@ -1696,7 +1688,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
                 return (reminders,
                  desktop.events,
                  DesktopReadStateReader.read(readStateURL), ThreadNameReader.read(namesURL) ?? [:],
-                 CodexUsageReader.latest(root: rolloutRoot),
                  SessionDiscovery.candidates(root: rolloutRoot, now: Date().timeIntervalSince1970),
                  processList.map { CodexCLIProcesses.isRunning(processList: CodexCLIProcesses.arguments(processList: $0)) } ?? false,
                  claudeInventoryRoots.map { root in
@@ -1709,11 +1700,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
                                                  observingSince: observingSince, now: observationNow)
                          .map { (request: $0, events: root.events, sourceScope: root.scope) }
                  },
-                 claudeUsageRoots.reduce(into: [String: ClaudeUsageReading]()) { result, root in
-                     if let reading = ClaudeUsageReader.latest(root: root.directory, sourceScope: root.scope, now: observationNow) {
-                         result[root.scope] = reading
-                     }
-                 },
                  branchDirectories.reduce(into: [String: GitHead]()) { result, directory in
                      result[directory] = GitBranchReader.gitHead(forDirectory: directory)
                  },
@@ -1725,15 +1711,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
             let scan = result.0
             let desktopEvents = result.1
             let readState = result.2
-            let claudeObservationScans = result.8
+            let claudeObservationScans = result.7
             // A scan that was already running must not write receipts into a folder being deleted.
             guard !removingFiles else { return }
             guard eventsPath.isEmpty || eventsPath == events.path else { scanning = false; refresh(); return }
             self.rolloutCache = scan.rolloutCache
-            self.hookCache = result.13
-            codexSubagents = result.14
+            self.hookCache = result.11
+            codexSubagents = result.12
             // Roots no longer connected drop out with their caches.
-            self.claudeRecordCaches = Dictionary(zip(claudeRoots.map(\.events.path), result.12)) { _, latest in latest }
+            self.claudeRecordCaches = Dictionary(zip(claudeRoots.map(\.events.path), result.10)) { _, latest in latest }
             let previousAgent = Set(agentQueue.items(at: Date().timeIntervalSince1970).map(\.id))
             let scanNow = Date().timeIntervalSince1970
             var approvalReceiptWork: [ClaudeApprovalReceiptWork] = []
@@ -1773,25 +1759,25 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
             // exact root, request, and deadline before making controls available.
             publishClaudeApprovalReceipts(approvalReceiptWork)
             let configuredClaudeScopes = Set(configuredClaudeNavigationRoots().map { $0.root.path })
-            claudeInventories = Dictionary(uniqueKeysWithValues: result.7.filter {
+            claudeInventories = Dictionary(uniqueKeysWithValues: result.6.filter {
                 configuredClaudeScopes.contains($0.sourceScope)
             }.map { ($0.sourceScope, $0) })
-            liveClaudeSessions = Dictionary(uniqueKeysWithValues: result.7.filter {
+            liveClaudeSessions = Dictionary(uniqueKeysWithValues: result.6.filter {
                 configuredClaudeScopes.contains($0.sourceScope)
             }.map { scan in
                 (scan.sourceScope, scan.available
                     ? scan.sessions.filter { $0.kind == .interactive }.map(\.sessionID)
                     : [])
             })
-            listedClaudeSessions = Dictionary(uniqueKeysWithValues: result.7.filter {
+            listedClaudeSessions = Dictionary(uniqueKeysWithValues: result.6.filter {
                 configuredClaudeScopes.contains($0.sourceScope)
             }.map { ($0.sourceScope, $0.listedSessionIDs) })
-            claudeInventoryAvailable = Dictionary(uniqueKeysWithValues: result.7.filter {
+            claudeInventoryAvailable = Dictionary(uniqueKeysWithValues: result.6.filter {
                 configuredClaudeScopes.contains($0.sourceScope)
             }.map { ($0.sourceScope, $0.available) })
             var pendingClaudeQuestionIDs = Set<String>()
             var receiptWork: [ClaudeQuestionReceiptWork] = []
-            for requests in result.9 {
+            for requests in result.8 {
                 for listed in requests {
                     let live = LiveClaudeQuestion(request: listed.request, events: listed.events,
                                                   sourceScope: listed.sourceScope)
@@ -1808,7 +1794,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
             // the completion rechecks the scan generation, root identity, and request deadline.
             publishClaudeQuestionReceipts(receiptWork)
             var inventoriedAgent = agentQueue
-            for inventory in result.7 {
+            for inventory in result.6 {
                 inventoriedAgent.apply(inventory, now: Date().timeIntervalSince1970)
                 for session in inventory.sessions {
                     let identity = AgentSessionIdentity(source: .claude, sourceScope: inventory.sourceScope,
@@ -1829,21 +1815,19 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
             }
             if inventoriedAgent != agentQueue { agentQueue = inventoriedAgent }
             if threadNames != result.3 { threadNames = result.3 }
-            if usage != result.4 { usage = result.4 }
-            if claudeUsage != result.10 { claudeUsage = result.10 }
-            let branches = result.11.mapValues(\.label)
+            let branches = result.9.mapValues(\.label)
             if gitBranches != branches { gitBranches = branches }
             // Remembers running turns' branches and reads finished ones that are due (#417). Draws nothing.
-            workStatus.scanned(agentQueue.items(at: scanNow, earlier: appearance.earlier), heads: result.11,
+            workStatus.scanned(agentQueue.items(at: scanNow, earlier: appearance.earlier), heads: result.9,
                                directory: rowDirectory(for:), now: scanNow)
             // Sessions already working before their first hook event: shown only with liveness
             // evidence, and only as working (see docs/session-discovery.md).
-            let candidates = result.5
+            let candidates = result.4
             let cliCandidates = Set(candidates.filter { $0.source == .cli }.map(\.session))
             var inGhostty: Set<UUID> = []
             if case .known(let snapshot) = ghosttyFocusState { inGhostty = GhosttyMatch.sessions(in: snapshot, among: cliCandidates) }
             let liveness = SessionLiveness(desktopRunning: !desktopAdapter.runningInstallations().isEmpty,
-                                           cliProcessRunning: result.6, cliSessionsInGhostty: inGhostty,
+                                           cliProcessRunning: result.5, cliSessionsInGhostty: inGhostty,
                                            sessionEnds: scan.sessionEnds)
             let discovered = SessionDiscovery.running(candidates, liveness: liveness)
             let discoveredCLI = Set(discovered.filter { $0.source == .cli }.map(\.session))
@@ -1854,11 +1838,11 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
             cliLivenessRead = true
             // What only another scan can see change (#306); `hookScanNeeds` adds what the app holds.
             var scanned = HookScanNeeds()
-            scanned.codexMayRun = liveness.desktopRunning || liveness.cliProcessRunning || result.15
+            scanned.codexMayRun = liveness.desktopRunning || liveness.cliProcessRunning || result.13
             // A fresh rollout candidate or a running subagent counts as a live session.
             scanned.sessionsLive = !candidates.isEmpty || !codexSubagents.isEmpty
             scanned.sourceUnwatchedOrUnreadable = claudeObservationScans.contains { !$0.available }
-                || result.7.contains { !$0.available }
+                || result.6.contains { !$0.available }
             lastScanNeeds = scanned
             knownCLISessions.formUnion(scan.titledCLISessions)
             rememberedDaemonCLISessions = ReminderReader.rememberedDaemonCLISessions(
@@ -2950,6 +2934,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     /// only `refresh` brings the notch back.
     func beginRemovingFiles() {
         removingFiles = true
+        claudeLimits.stop()
+        codexLimits.stop()
         diagnostics.stop()
         timer?.invalidate()
         panel.orderOut(nil)
@@ -3591,12 +3577,12 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
         queue = AttentionQueue(observingSince: now)
         agentQueue = AgentAttentionQueue()
 
-        usage = CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 37, resetsAt: now + 3 * 86400),
-                                  fiveHour: CodexUsageWindow(usedPercent: 40, resetsAt: now + 2 * 3600))
-        claudeUsage = ["~/.claude": ClaudeUsageReading(sourceScope: "~/.claude", sessionID: "00000000-0000-4000-8000-000000000001",
-                                                       fiveHour: ClaudeUsageWindow(usedPercentage: 62, resetsAt: now + 3 * 3600),
-                                                       sevenDay: ClaudeUsageWindow(usedPercentage: 18, resetsAt: now + 5 * 86400),
-                                                       observedAt: now)]
+        codexLimits.preview(CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 37, resetsAt: now + 3 * 86400),
+                                              fiveHour: CodexUsageWindow(usedPercent: 40, resetsAt: now + 2 * 3600)))
+        claudeLimits.preview(ClaudeUsageReading(sourceScope: "~/.claude", sessionID: "00000000-0000-4000-8000-000000000001",
+                                                fiveHour: ClaudeUsageWindow(usedPercentage: 62, resetsAt: now + 3 * 3600),
+                                                sevenDay: ClaudeUsageWindow(usedPercentage: 18, resetsAt: now + 5 * 86400),
+                                                observedAt: now))
         if mode.hasPrefix("empty") { return }
         let working = UUID(uuidString: "01A0916C-337B-4E2A-9D11-0000000000A1")!
         let finished = UUID(uuidString: "7C2F5D10-88AA-4B7E-8E0B-0000000000B2")!
@@ -3781,9 +3767,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
                 agentQueue.apply(.question(selected), now: now)
             }
             ghosttyEnabled = true
-            claudeUsage = [:]
-            usage = CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 34, resetsAt: now + 86400), fiveHour: nil)
-            appearance.claudeUsage = UsageWindows(fiveHour: false, weekly: true)
+            codexLimits.preview(CodexUsageReading(weekly: CodexUsageWindow(usedPercent: 34, resetsAt: now + 86400), fiveHour: nil))
+            appearance.claudeUsage = .none
             appearance.codexUsage = UsageWindows(fiveHour: false, weekly: true)
             appearance.centerLabel = .off
         }
