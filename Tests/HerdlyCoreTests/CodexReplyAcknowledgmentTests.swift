@@ -83,3 +83,63 @@ private func completion(_ turn: UUID, session: UUID = session, source: Attention
     // Not classified CLI in this scan: nothing.
     #expect(CodexReplyAcknowledgment.acknowledged(completions, events: events, cliSessions: [otherSession]).isEmpty)
 }
+
+// Issue #273: a daemon-held session drops out of the scan's CLI classification when the daemon's
+// loaded-thread list and every host inventory miss it, so its reply's UserPromptSubmit reaches only the
+// hook reader. The reply's own prompt record, at or after the Send, acknowledges whatever the scan says.
+private func sentReply(to item: AttentionCompletion, pressedAt seconds: Double) -> SessionReplyProgress {
+    SessionReplyProgress(completion: item.id).startingSend(text: "next", at: 1_791_430_000 + seconds)
+        .recordingSent(at: 1_791_430_000 + seconds + 0.4)
+}
+
+@Test func aSentRepliesPromptRecordAcknowledgesWithoutCLIClassification() {
+    let replied = completion(firstTurn, arrivedAt: 10)
+    let completions = [replied,
+                       completion(secondTurn, arrivedAt: 20),
+                       completion(secondTurn, session: otherSession, arrivedAt: 10),
+                       completion(secondTurn, arrivedAt: 50)]
+    let reply = sentReply(to: replied, pressedAt: 30.6)
+    // Only the hook reader saw the prompt: no CLI events at all. Dated to the whole second of the press.
+    let hook: [DesktopEvent] = [.promptSubmitted(session: session, turn: replyTurn, prompt: "next", receivedAt: at(30))]
+    #expect(CodexReplyAcknowledgment.acknowledged(completions, events: [], cliSessions: []).isEmpty)
+    // The replied card and the session's other earlier result go; another session's result and one that
+    // arrived after the prompt stay.
+    #expect(CodexReplyAcknowledgment.acknowledged(completions, replies: [reply], cliEvents: [], hookEvents: hook)
+            == [replied.id, completion(secondTurn, arrivedAt: 20).id])
+    // A hook turn start counts the same as the prompt record, and so does a CLI event.
+    let started: [DesktopEvent] = [.turnStarted(session: session, turn: replyTurn, receivedAt: at(31))]
+    #expect(CodexReplyAcknowledgment.acknowledged(completions, replies: [reply], cliEvents: [], hookEvents: started)
+            .contains(replied.id))
+    #expect(CodexReplyAcknowledgment.acknowledged(completions, replies: [reply],
+                                                  cliEvents: [.turnStarted(session: session, turn: replyTurn, receivedAt: at(31))],
+                                                  hookEvents: []).contains(replied.id))
+}
+
+@Test func aPromptBeforeTheSendOrFromAnotherSessionAcknowledgesNothing() {
+    let replied = completion(firstTurn, arrivedAt: 10)
+    let reply = sentReply(to: replied, pressedAt: 30.6)
+    let none: Set<CompletionIdentity> = []
+    // A prompt in an earlier second than the press is not the reply's.
+    #expect(CodexReplyAcknowledgment.acknowledged([replied], replies: [reply], cliEvents: [], hookEvents: [
+        .promptSubmitted(session: session, turn: replyTurn, prompt: nil, receivedAt: at(29))]) == none)
+    // Another session's prompt after the press is not this session's evidence.
+    #expect(CodexReplyAcknowledgment.acknowledged([replied], replies: [reply], cliEvents: [], hookEvents: [
+        .promptSubmitted(session: otherSession, turn: replyTurn, prompt: nil, receivedAt: at(40))]) == none)
+    // An unparseable time, or a record that starts no turn, is no evidence.
+    #expect(CodexReplyAcknowledgment.acknowledged([replied], replies: [reply], cliEvents: [], hookEvents: [
+        .promptSubmitted(session: session, turn: replyTurn, prompt: nil, receivedAt: "not a time")]) == none)
+    #expect(CodexReplyAcknowledgment.acknowledged([replied], replies: [reply], cliEvents: [], hookEvents: []) == none)
+    // A reply still sending or one that failed has no prompt of its own, and no reply means nothing.
+    let hook: [DesktopEvent] = [.promptSubmitted(session: session, turn: replyTurn, prompt: nil, receivedAt: at(31))]
+    let sending = SessionReplyProgress(completion: replied.id).startingSend(text: "next", at: 1_791_430_030.6)
+    #expect(CodexReplyAcknowledgment.acknowledged([replied], replies: [sending], cliEvents: [], hookEvents: hook) == none)
+    #expect(CodexReplyAcknowledgment.acknowledged([replied], replies: [sending.recordingFailure("no")],
+                                                  cliEvents: [], hookEvents: hook) == none)
+    #expect(CodexReplyAcknowledgment.acknowledged([replied], replies: [], cliEvents: [], hookEvents: hook) == none)
+    // A reply whose card already left the queue acknowledges nothing else of its session.
+    let other = completion(secondTurn, arrivedAt: 20)
+    #expect(CodexReplyAcknowledgment.acknowledged([other], replies: [reply], cliEvents: [], hookEvents: hook) == none)
+    // A desktop-labelled result keeps the desktop read-state rule; this path never clears it.
+    #expect(CodexReplyAcknowledgment.acknowledged([replied, completion(secondTurn, source: .desktop, arrivedAt: 20)],
+                                                  replies: [reply], cliEvents: [], hookEvents: hook) == [replied.id])
+}

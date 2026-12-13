@@ -211,3 +211,41 @@ private func reachable(_ session: UUID = session) -> SessionReplyAvailability {
     #expect(starts == [session: RolloutTimestamp.parse("2026-10-13T07:09:07Z")!])
     #expect(ReplyTurnStarts.latest(cliEvents: cli, hookEvents: [])[session] == RolloutTimestamp.parse("2026-10-13T07:05:19Z"))
 }
+
+// #273: a reply's prompt evidence, judged by the reply itself, and Claude's prompt records per session.
+@Test func aReplyIsConfirmedOnlyByATurnStartAtOrAfterItsSend() {
+    let sending = SessionReplyProgress(completion: completion().id).startingSend(text: "kilo", at: 1000.4)
+    #expect(!sending.isConfirmed(byTurnStartAt: 1001))
+    let sent = sending.recordingSent(at: 1000.6)
+    #expect(sent.isConfirmed(byTurnStartAt: 1000))
+    #expect(!sent.isConfirmed(byTurnStartAt: 999))
+    #expect(!sent.isConfirmed(byTurnStartAt: nil))
+    #expect(!sent.isConfirmed(byTurnStartAt: .nan))
+    // Confirmed or unconfirmed, the bound stays the second the Send began.
+    let working = sent.observing(sessionWorking: true, at: 1001)
+    #expect(working.isConfirmed(byTurnStartAt: 1000) && !working.isConfirmed(byTurnStartAt: 999))
+    let unanchored = SessionReplyProgress(completion: completion().id).startingSend(text: "kilo").recordingSent(at: 1000.6)
+        .observing(sessionWorking: true, at: 1001)
+    #expect(unanchored.isConfirmed(byTurnStartAt: 1000) && !unanchored.isConfirmed(byTurnStartAt: 999))
+    #expect(!sending.recordingFailure("no").isConfirmed(byTurnStartAt: 1001))
+}
+
+@Test func claudeReplyTurnStartsAreEachExactSessionsLatestPrompt() {
+    let rootA = AgentSessionIdentity(source: .claude, sourceScope: "root-a", session: "s", surface: .cli)
+    let rootB = AgentSessionIdentity(source: .claude, sourceScope: "root-b", session: "s", surface: .cli)
+    let starts = ReplyTurnStarts.latest(claudeObservations: [
+        .replied(AgentTurnIdentity(session: rootA, turn: "p1"), submittedAt: 900),
+        .replied(AgentTurnIdentity(session: rootA, turn: "p2"), submittedAt: 1001),
+        .replied(AgentTurnIdentity(session: rootA, turn: "p3"), submittedAt: .nan),
+        .replied(AgentTurnIdentity(session: rootB, turn: "p1"), submittedAt: 950),
+        .resolved(.outcome(AgentTurnIdentity(session: rootB, turn: "p9")))])
+    #expect(starts == [rootA: 1001, rootB: 950])
+    // A Claude reply whose turn finished between scans is confirmed by that record, only for its session.
+    let outcome = AgentTurnIdentity(session: rootA, turn: "p1")
+    let sent = ReplyProgress(completion: outcome).startingSend(text: "go", route: .terminal(TypedInputPane(host: .zellij, paneID: "lab/terminal_1", tty: nil)),
+                                                         at: 1000.4)
+        .recordingSent(at: 1000.8)
+    #expect(sent.observing(sessionWorking: false, latestTurnStart: starts[rootA], at: 1003).phase == .working(text: "go"))
+    #expect(sent.observing(sessionWorking: false, latestTurnStart: starts[rootB], at: 1003).phase == .sent(text: "go", at: 1000.8))
+    #expect(sent.observing(sessionWorking: false, latestTurnStart: nil, at: 1011).phase == .unconfirmed(text: "go", sentAt: 1000.8))
+}
