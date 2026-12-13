@@ -1,0 +1,146 @@
+name: Release
+
+# Pushing a tag v<version> builds, signs and notarizes Herdly and drafts the GitHub release with
+# the disk image, zip, checksums and manifest. It publishes nothing and never signs the update feed:
+# the Sparkle key stays on the maintainer's Mac (ADR 0029). After this run the maintainer runs
+# scripts/sign-release.sh, then scripts/publish-release.sh (docs/releasing.md).
+#
+# Repository secrets (docs/releasing.md#ci-secrets):
+#   DEVELOPER_ID_P12_BASE64, DEVELOPER_ID_P12_PASSWORD   the Developer ID Application certificate
+#   NOTARY_API_KEY_BASE64, NOTARY_API_KEY_ID, NOTARY_API_ISSUER_ID   an App Store Connect API key
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 120
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check the tag matches the version, the changelog and main
+        id: version
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          for f in scripts/build-app.sh scripts/package-app.sh; do
+            grep -Fq "HERDLY_VERSION=\"\${HERDLY_VERSION:-$version}\"" "$f" \
+              || { echo "::error::$f does not set version $version"; exit 1; }
+          done
+          heading=$(grep -E "^## $version( |$)" CHANGELOG.md || true)
+          [ -n "$heading" ] || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
+          case "$heading" in *"not released"*) echo "::error::date the $version section in CHANGELOG.md"; exit 1 ;; esac
+          git fetch -q origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::the tag is not on main"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Test
+        run: swift test
+
+      - name: Import the signing certificate and notary key
+        env:
+          P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY_BASE64: ${{ secrets.NOTARY_API_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID }}
+        run: |
+          set -eu
+          for name in P12_BASE64 P12_PASSWORD NOTARY_KEY_BASE64 NOTARY_KEY_ID NOTARY_ISSUER_ID; do
+            eval "value=\${$name:-}"
+            [ -n "$value" ] || { echo "::error::missing release secret for $name (docs/releasing.md#ci-secrets)"; exit 1; }
+          done
+          secrets="$RUNNER_TEMP/secrets"
+          mkdir -m 700 "$secrets"
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          keychain_password=$(uuidgen)
+          printf '%s' "$P12_BASE64" | base64 --decode > "$secrets/developer-id.p12"
+          printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$secrets/notary.p8"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$secrets/developer-id.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          security default-keychain -d user -s "$keychain"
+          xcrun notarytool store-credentials herdly-ci --key "$secrets/notary.p8" \
+            --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --keychain "$keychain"
+          rm -rf "$secrets"
+          identity=$(security find-identity -v -p codesigning "$keychain" \
+            | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -n 1)
+          [ -n "$identity" ] || { echo "::error::the certificate is not a Developer ID Application identity"; exit 1; }
+          {
+            echo "HERDLY_SIGNING_IDENTITY=$identity"
+            echo "HERDLY_NOTARY_PROFILE=herdly-ci"
+            echo "RELEASE_KEYCHAIN=$keychain"
+          } >> "$GITHUB_ENV"
+
+      - name: Package, sign and notarize
+        run: sh scripts/package-app.sh
+
+      - name: Check the package
+        run: |
+          set -eu
+          output/Herdly.app/Contents/MacOS/Herdly --smoke-test
+          manifest=$(ls output/dist/*-notarized.manifest.json)
+          [ "$(plutil -extract notarized raw -o - "$manifest")" = true ]
+          [ "$(plutil -extract dirty_worktree raw -o - "$manifest")" = false ]
+          [ "$(plutil -extract gatekeeper_assessment raw -o - "$manifest")" = accepted ]
+          xcrun stapler validate output/dist/*-notarized.dmg
+          spctl --assess --type open --context context:primary-signature --verbose=2 output/dist/*-notarized.dmg
+
+      - name: Draft the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -eu
+          up="$RUNNER_TEMP/upload"
+          mkdir "$up"
+          base=$(basename output/dist/*-notarized.dmg .dmg)
+          # The feed and the Homebrew cask download Herdly-<version>.dmg; the manifest keeps the
+          # full build name and checksums, and sign-release.sh checks the image against it.
+          cp "output/dist/$base.dmg" "$up/Herdly-$VERSION.dmg"
+          cp "output/dist/$base.zip" "$up/Herdly-$VERSION.zip"
+          cp "output/dist/$base.manifest.json" "$up/Herdly-$VERSION.manifest.json"
+          (cd "$up" && shasum -a 256 "Herdly-$VERSION.dmg" "Herdly-$VERSION.zip" > "Herdly-$VERSION.sha256")
+          awk -v heading="## $VERSION" 'index($0, "## ") == 1 { inside = ($0 == heading || index($0, heading " ") == 1); next } inside' \
+            CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft)" = true ] \
+              || { echo "::error::$GITHUB_REF_NAME is already published"; exit 1; }
+            # A signed feed names one exact image; never swap the image out from under it.
+            assets=$(gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name')
+            if printf '%s\n' "$assets" | grep -Fx appcast.xml >/dev/null; then
+              echo "::error::the draft already has a signed appcast.xml; delete the draft to rebuild"; exit 1
+            fi
+            gh release upload "$GITHUB_REF_NAME" "$up"/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Herdly $VERSION" \
+              --notes-file "$RUNNER_TEMP/notes.md" "$up"/*
+          fi
+          cat "$up/Herdly-$VERSION.sha256"
+
+      - name: Remove the keychain
+        if: always()
+        run: |
+          if [ -n "${RELEASE_KEYCHAIN:-}" ]; then security delete-keychain "$RELEASE_KEYCHAIN" || true; fi

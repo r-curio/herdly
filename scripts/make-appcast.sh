@@ -6,9 +6,9 @@
 # Writes output/release/v<version>/ with Herdly-<version>.dmg, the file to attach to the GitHub
 # release v<version>, and appcast.xml, the file to put at the feed address. The feed holds this one
 # version; every older copy updates straight to it. Release notes come from the version's section of
-# CHANGELOG.md. Both signatures use the private key in the login Keychain, which macOS may ask about.
-# Editing appcast.xml afterwards breaks its signature. HERDLY_DOWNLOAD_PREFIX replaces the GitHub
-# release's address for an update test (docs/releasing.md).
+# CHANGELOG.md, or the file HERDLY_CHANGELOG names. Both signatures use the private key in the login
+# Keychain, which macOS may ask about. Editing appcast.xml afterwards breaks its signature.
+# HERDLY_DOWNLOAD_PREFIX replaces the GitHub release's address for an update test (docs/releasing.md).
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -38,7 +38,7 @@ rm -rf "$out"
 mkdir -p "$out"
 cp "$dmg" "$out/Herdly-$version.dmg"
 awk -v heading="## $version" 'index($0, "## ") == 1 { inside = ($0 == heading || index($0, heading " ") == 1); next } inside' \
-    CHANGELOG.md > "$out/Herdly-$version.md"
+    "${HERDLY_CHANGELOG:-CHANGELOG.md}" > "$out/Herdly-$version.md"
 grep -q '[^[:space:]]' "$out/Herdly-$version.md" || fail "CHANGELOG.md has no section for $version"
 
 "$tools/generate_appcast" --account dev.rcurio.herdly --maximum-deltas 0 --embed-release-notes \

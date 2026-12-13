@@ -1,12 +1,26 @@
 name: macOS
 
+# Every pull request and every push to main: the test suite, the feedback relay's tests, a whitespace
+# check, and an unsigned development package with its smoke test. Signed releases are built by
+# release.yml from a version tag.
+
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   swift:
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,6 +30,13 @@ jobs:
           sw_vers
           xcodebuild -version
           swift --version
+      - name: Whitespace
+        if: github.event_name == 'pull_request'
+        run: git diff --check "origin/${{ github.base_ref }}...HEAD"
+      - name: Check shell scripts parse
+        run: for f in scripts/*.sh; do sh -n "$f" || exit 1; done
+      - name: Feedback relay tests
+        run: python3 -m unittest discover -s relay/feedback
       - name: Test
         run: swift test
       - name: Package unsigned development build
