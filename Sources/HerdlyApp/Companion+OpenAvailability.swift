@@ -122,6 +122,7 @@ extension Companion {
         guard previewMode == nil, !openAvailability.scanning, !openingTask, uptime >= openAvailability.nextScan else { return }
         let keys = Set(orderedAgentAttentionItems.compactMap { openLineKey($0.session) })
         updateOpenLines { $0.retain(keys) }
+        refreshLiveClaudeSessionHosts()
         let targets = openAvailabilityTargets
         // A card the scan no longer covers loses its scan line on every tick, whether or not a scan runs.
         updateOpenLines { $0.retainScanned(Set(targets.codex.keys).union(targets.claude.keys)) }
@@ -215,6 +216,7 @@ extension Companion {
             openAvailability.scanning = false
             // A walk names the process's app whatever the switches, so it is kept even when the lines are not.
             lastSeenClaudeHosts.merge(observed.claudeHosts) { _, latest in latest }
+            refreshLiveClaudeSessionHosts()
             // A switch that moved during the scan makes its reads apply to nothing.
             guard observedSwitches == hostSwitches, observedGhostty == (ghosttyEnabled, ghosttyPermissionVerified) else { return }
             let results = observed.routes.mapValues { entry in
@@ -226,6 +228,56 @@ extension Companion {
                 lines.applyScan(results.filter { current.contains($0.key) }, startedAt: startedAt)
                 lines.retain(current)
             }
+        }
+    }
+
+    /// The terminal apps that live Claude CLI sessions' verified processes last walked to, whatever the
+    /// switches (#248): a queued card the inventories list as live, with an app recorded under its key.
+    /// A session that ended or left the queue drops out on the next tick. Publishes only a change.
+    func refreshLiveClaudeSessionHosts() {
+        var hosts: Set<TerminalHost> = []
+        for item in orderedAgentAttentionItems {
+            let identity = item.session
+            guard identity.source == .claude, identity.surface == .cli,
+                  claudeInventoryPresence(identity) == .live,
+                  let key = openLineKey(identity), let host = lastSeenClaudeHosts[key] else { continue }
+            hosts.insert(host)
+        }
+        if hosts != liveClaudeSessionHosts { liveClaudeSessionHosts = hosts }
+    }
+
+    /// The switched-off, installed terminal apps whose rows show "Sessions seen here." (#248).
+    var switchedOffHostsWithSessions: Set<TerminalHost> {
+        SwitchedOffHostSessions.hosts(liveSessionHosts: liveClaudeSessionHosts, switches: hostSwitches,
+                                      installed: terminalHostInstalled)
+    }
+
+    /// Whether a terminal app is installed, as its Settings row reads it.
+    func terminalHostInstalled(_ host: TerminalHost) -> Bool {
+        switch host {
+        case .ghostty: setupCapabilities.ghosttyInstalled
+        case .iTerm2: iTerm2.installed
+        case .terminalApp: terminalApp.version != nil
+        case .wezTerm: wezTerm.installed
+        case .rex: rex.installed
+        case .herdrApp: herdrApp.installed
+        case .tmux, .zellij, .herdr: false
+        }
+    }
+
+    /// A row's Turn On while live Claude sessions were seen in its switched-off app; nil otherwise.
+    func seenHereTurnOn(_ host: TerminalHost) -> (() -> Void)? {
+        guard switchedOffHostsWithSessions.contains(host) else { return nil }
+        return { [weak self] in self?.turnOnTerminalHost(host) }
+    }
+
+    /// The row's Turn On: the same as moving its switch on, Automation consent included.
+    func turnOnTerminalHost(_ host: TerminalHost) {
+        if host == .ghostty {
+            ghosttyEnabled = true
+            ghosttyChanged(true)
+        } else {
+            setHostSwitch(host, on: true)
         }
     }
 }
