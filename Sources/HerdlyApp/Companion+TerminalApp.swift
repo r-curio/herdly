@@ -40,6 +40,9 @@ final class TerminalAppState {
     var visits = TerminalVisitTracker<TerminalTabTarget>()
     /// Claude completion cards' replies; Codex cards keep theirs in `Companion.replyProgress`.
     var claudeReplies: [AgentTurnIdentity: ReplyProgress<AgentTurnIdentity>] = [:]
+    /// The latest submitted prompt of each Claude session with a reply in `claudeReplies`, from the
+    /// scans' prompt records (`ReplyTurnStarts`): what confirms a reply whose turn finished between scans (#273).
+    var claudeReplyTurnStarts: [AgentSessionIdentity: Double] = [:]
     var replying = false
     /// The exact internal reasons, for the card's diagnostics only.
     var diagnostics: [String] = []
@@ -794,7 +797,8 @@ extension Companion {
             return
         }
         terminalApp.replying = true
-        terminalApp.claudeReplies[outcome.id] = progress.startingSend(text: text, route: .terminal(send.pane))
+        terminalApp.claudeReplies[outcome.id] = progress.startingSend(text: text, route: .terminal(send.pane),
+                                                                            at: Date().timeIntervalSince1970)
         refresh()
         let others = otherTabHosts
         let roots = configuredClaudeNavigationRoots().filter { $0.root.path == outcome.session.sourceScope }
@@ -846,14 +850,17 @@ extension Companion {
     }
 
     /// Keeps a Claude card's reply only while its outcome is queued, and lets a sent one reach its final
-    /// state: the session working again (its prompt was submitted), or unconfirmed after the window.
+    /// state: the session working again, or its prompt record dated at or after the Send (a turn that
+    /// finished between scans, #273), or unconfirmed after the window.
     func pruneClaudeReplies() {
         guard !terminalApp.claudeReplies.isEmpty else { return }
         let queued = Set(agentQueue.snapshot.outcomes.map(\.id))
         let working = Set(orderedAgentAttentionItems.filter { $0.running != nil }.map(\.session))
+        let starts = terminalApp.claudeReplyTurnStarts
         let now = Date().timeIntervalSince1970
         terminalApp.claudeReplies = terminalApp.claudeReplies.filter { queued.contains($0.key) }
-            .mapValues { $0.observing(sessionWorking: working.contains($0.completion.session), at: now) }
+            .mapValues { $0.observing(sessionWorking: working.contains($0.completion.session),
+                                      latestTurnStart: starts[$0.completion.session], at: now) }
     }
 
     // MARK: - Settings

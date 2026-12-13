@@ -113,6 +113,8 @@ public struct ReplyProgress<ID: Hashable & Sendable>: Equatable, Sendable {
     /// When the user's send began, if the caller said. A turn start at or after it confirms the reply
     /// (`observing`); without it the moment the reply counted as sent stands in.
     public private(set) var sendStartedAt: Double?
+    /// When the reply counted as sent, kept past `.sent` so a confirmed reply still has its bound.
+    public private(set) var sentAt: Double?
 
     public init(completion: ID) {
         self.completion = completion
@@ -168,6 +170,7 @@ public struct ReplyProgress<ID: Hashable & Sendable>: Equatable, Sendable {
         guard case let .sending(text) = phase else { return self }
         var next = self
         next.phase = .sent(text: text, at: now)
+        next.sentAt = now
         return next
     }
 
@@ -196,6 +199,19 @@ public struct ReplyProgress<ID: Hashable & Sendable>: Equatable, Sendable {
             break
         }
         return next
+    }
+
+    /// Whether a turn start at `turnStartAt` is this reply's prompt evidence: the reply left (sent,
+    /// unconfirmed or confirmed) and the start is no earlier than the second its Send began (#273).
+    /// A reply still sending, a failed one, or a missing or non-finite time is never confirmed.
+    public func isConfirmed(byTurnStartAt turnStartAt: Double?) -> Bool {
+        switch phase {
+        case .sent, .unconfirmed, .working:
+            guard let bound = sendStartedAt ?? sentAt else { return false }
+            return startedAfterSend(turnStartAt, sentAt: bound)
+        case .ready, .sending, .failed:
+            return false
+        }
     }
 
     /// Hook records date a turn start to the whole second, truncated, and a turn can start before the
@@ -231,6 +247,18 @@ public enum ReplyTurnStarts {
             default:
                 break
             }
+        }
+        return latest
+    }
+
+    /// Each Claude session's latest submitted prompt in `observations` (its `UserPromptSubmit`, read
+    /// as `AgentObservation.replied`), keyed by the exact session identity, root included (#273). A
+    /// Claude reply's turn can start and finish between scans like a Codex one; its prompt record stays.
+    /// A non-finite time counts for nothing.
+    public static func latest(claudeObservations observations: [AgentObservation]) -> [AgentSessionIdentity: Double] {
+        var latest: [AgentSessionIdentity: Double] = [:]
+        for case let .replied(prompt, submittedAt) in observations where submittedAt.isFinite {
+            latest[prompt.session] = max(latest[prompt.session] ?? submittedAt, submittedAt)
         }
         return latest
     }

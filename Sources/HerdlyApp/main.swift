@@ -1746,6 +1746,14 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
                 scannedAgent.apply(claudeScan, now: scanNow)
             }
             if scannedAgent != agentQueue { agentQueue = scannedAgent }
+            // An unavailable root's scan carries no observations; its sessions keep their last prompt time.
+            var claudeTurnStarts = terminalApp.claudeReplyTurnStarts
+            for claudeScan in claudeObservationScans where claudeScan.available {
+                claudeTurnStarts.merge(ReplyTurnStarts.latest(claudeObservations: claudeScan.observations), uniquingKeysWith: max)
+            }
+            let repliedClaudeSessions = Set(terminalApp.claudeReplies.keys.map(\.session))
+            claudeTurnStarts = claudeTurnStarts.filter { repliedClaudeSessions.contains($0.key) }
+            if claudeTurnStarts != terminalApp.claudeReplyTurnStarts { terminalApp.claudeReplyTurnStarts = claudeTurnStarts }
             // An unavailable root keeps its last results, as it keeps its queue state; a root no
             // longer connected drops them.
             let connectedScopes = Set(claudeObservationScans.map(\.sourceScope))
@@ -1856,9 +1864,13 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
             let unverified = scannedQueue.apply(scan: scan, desktopEvents: desktopEvents, now: Date().timeIntervalSince1970)
             scannedQueue.apply(discovered: discovered)
             if scannedQueue != queue { queue = scannedQueue }
+            // A sent reply's own prompt record acknowledges too, whether or not this scan classified
+            // its session CLI (#273).
+            let queuedCompletions = queue.items.compactMap(\.completion)
             acknowledgeCodexCompletions(Array(CodexReplyAcknowledgment.acknowledged(
-                queue.items.compactMap(\.completion), events: scan.cliEvents,
-                cliSessions: scan.acknowledgeableCLISessions)))
+                queuedCompletions, events: scan.cliEvents, cliSessions: scan.acknowledgeableCLISessions)
+                .union(CodexReplyAcknowledgment.acknowledged(queuedCompletions, replies: Array(replyProgress.values),
+                                                             cliEvents: scan.cliEvents, hookEvents: desktopEvents))))
             replyTurnStarts = ReplyTurnStarts.latest(cliEvents: scan.cliEvents, hookEvents: desktopEvents)
             if agentUpdates.restartRequired(.codex) || agentUpdates.restartRequired(.claude) {
                 noteSessionStarts(codex: AgentUpdates.latestCodexSessionStart(cliEvents: scan.cliEvents,

@@ -29,4 +29,48 @@ public enum CodexReplyAcknowledgment {
             return completion.turn != reply.turn && completion.arrivedAt.isFinite && completion.arrivedAt < reply.at
         }.map(\.id))
     }
+
+    /// The terminal completions a reply Herdly sent acknowledges by its own prompt record (#273): the
+    /// replied session's latest turn start in either reader of the hook records, dated at or after the
+    /// second the Send began (`ReplyProgress.isConfirmed(byTurnStartAt:)`), the same evidence that
+    /// confirms the reply. Unlike `acknowledged(_:events:cliSessions:)` it does not depend on the scan
+    /// classifying the session CLI, which a daemon-held session can drop out of between scans; the
+    /// completions' own CLI label stands instead. It acknowledges the replied completion and that
+    /// session's other CLI completions from other turns that arrived strictly before the prompt. Only
+    /// the replied session's records count; a reply still sending, a failed one, an unparseable time,
+    /// or a prompt from before the Send acknowledges nothing.
+    public static func acknowledged(_ completions: [AttentionCompletion], replies: [SessionReplyProgress],
+                                    cliEvents: [CLIEvent], hookEvents: [DesktopEvent]) -> Set<CompletionIdentity> {
+        guard !replies.isEmpty else { return [] }
+        var latest: [UUID: (turn: UUID, at: Double)] = [:]
+        func record(_ session: UUID, _ turn: UUID, _ receivedAt: String) {
+            guard let at = RolloutTimestamp.parse(receivedAt), at.isFinite else { return }
+            if let current = latest[session], current.at >= at { return }
+            latest[session] = (turn, at)
+        }
+        for case let .turnStarted(session, turn, receivedAt) in cliEvents { record(session, turn, receivedAt) }
+        for event in hookEvents {
+            switch event {
+            case let .turnStarted(session, turn, receivedAt), let .promptSubmitted(session, turn, _, receivedAt):
+                record(session, turn, receivedAt)
+            default:
+                break
+            }
+        }
+        var result: Set<CompletionIdentity> = []
+        for reply in replies {
+            guard let replied = completions.first(where: { $0.id == reply.completion }), replied.source == .cli,
+                  let prompt = latest[replied.session], reply.isConfirmed(byTurnStartAt: prompt.at) else { continue }
+            for completion in completions where completion.source == .cli && completion.session == replied.session
+                && completion.turn != prompt.turn {
+                // The replied card's own result predates the Send by construction; a record dated to the
+                // whole second may read earlier than its sub-second arrival, so it is not compared.
+                if completion.id == replied.id
+                    || (completion.arrivedAt.isFinite && completion.arrivedAt < prompt.at) {
+                    result.insert(completion.id)
+                }
+            }
+        }
+        return result
+    }
 }

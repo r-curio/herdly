@@ -521,7 +521,8 @@ extension Companion {
         guard !terminalApp.replying else { return }
         terminalApp.replying = true
         terminalApp.claudeReplies[outcome.id] = progress.startingSend(text: send.writes.first.map(Self.replyText) ?? "",
-                                                                      route: .terminal(send.pane))
+                                                                      route: .terminal(send.pane),
+                                                                      at: Date().timeIntervalSince1970)
         refresh()
         let others = wezTermOtherHosts
         let roots = configuredClaudeNavigationRoots().filter { $0.root.path == outcome.session.sourceScope }
