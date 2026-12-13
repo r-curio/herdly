@@ -453,3 +453,52 @@ import Testing
     let discovered = AttentionRunning(source: .cli, session: UUID(), turn: UUID(), arrivedAt: 1)
     #expect(CodexAttentionAdapter.running(from: discovered).activityAt == nil)
 }
+
+@Test func aCodexWorkingRowShowsItsLatestActionAndPromptWhenOpened() throws {
+    // Hook records in the recorded Codex CLI shape (UserPromptSubmit, then PreToolUse for Bash with
+    // `tool_input.command`), read from disk and carried through the shared queue to the opened row (#401).
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let session = UUID(), turn = UUID()
+    let prompt = "Run the queue tests\nthen fix whatever fails in the sort order."
+    let common: [String: Any] = ["session_id": session.uuidString, "source": "herdly-hook-v1"]
+    let records: [[String: Any]] = [
+        ["hook_event_name": "UserPromptSubmit", "received_at": "1970-01-01T00:00:10Z", "captured_at": 10.0,
+         "turn_id": turn.uuidString, "prompt": prompt],
+        ["hook_event_name": "PreToolUse", "received_at": "1970-01-01T00:00:20Z", "captured_at": 20.0,
+         "turn_id": turn.uuidString, "tool_name": "Bash", "tool_use_id": "exec-1",
+         "tool_input": ["command": "swift test --filter QueueRow"]]
+    ]
+    for (index, record) in records.enumerated() {
+        try JSONSerialization.data(withJSONObject: record.merging(common) { own, _ in own })
+            .write(to: root.appendingPathComponent("\(index).json"))
+    }
+    var scan = ReminderScan()
+    scan.cliSessions = [session]
+    scan.cliState.apply(.turnStarted(session: session, turn: turn, receivedAt: "1970-01-01T00:00:09Z"))
+    var queue = AttentionQueue(observingSince: 0)
+    queue.apply(scan: scan, desktopEvents: DesktopEventReader.read(from: root), now: 21)
+    var shared = AgentAttentionQueue()
+    shared.apply(CodexAttentionAdapter.observations(running: queue.items.compactMap(\.running)), now: 21)
+    let row = try #require(shared.items.compactMap(\.running).first { $0.identity.session.session == session.uuidString })
+    let details = RunningRowDetails.make(row, host: nil, now: 21)
+    #expect(details.now == RunningRowDetails.Now(text: "$ swift test --filter QueueRow", full: nil,
+                                                 disclosureTitle: nil, isUnknown: false))
+    #expect(details.you == RunningRowDetails.You(text: "Run the queue tests…", full: prompt,
+                                                 disclosureTitle: "Show full prompt", keptOnlyStart: false))
+    #expect(details.place == "Codex CLI")
+    // Presentation only: the row stays one working row with nothing to check.
+    #expect(shared.items.map(\.kind) == [.running])
+
+    // The matching PostToolUse drops the action; the prompt stays.
+    try JSONSerialization.data(withJSONObject: ["hook_event_name": "PostToolUse", "received_at": "1970-01-01T00:00:30Z",
+                                                "captured_at": 30.0, "turn_id": turn.uuidString, "tool_name": "Bash",
+                                                "tool_use_id": "exec-1"].merging(common) { own, _ in own })
+        .write(to: root.appendingPathComponent("2.json"))
+    queue.apply(scan: scan, desktopEvents: DesktopEventReader.read(from: root), now: 31)
+    shared.apply(CodexAttentionAdapter.observations(running: queue.items.compactMap(\.running)), now: 31)
+    let finished = try #require(shared.items.compactMap(\.running).first)
+    #expect(RunningRowDetails.make(finished, host: nil, now: 31).now == nil)
+    #expect(RunningRowDetails.make(finished, host: nil, now: 31).you?.full == prompt)
+}

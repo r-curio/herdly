@@ -24,8 +24,13 @@ public struct ToolAction: Equatable, Sendable {
     public let fullText: String
     /// True for a shell command, whose row text is a shortened copy of the command (D11).
     public let isCommand: Bool
+    /// The tool name and input this action was read from, so an adapter can hand the call on whole.
+    public let name: String
+    public let input: [String: String]
 
     public init?(name: String, input: [String: String]) {
+        self.name = name
+        self.input = input
         let lower = name.lowercased()
         if ["bash", "shell", "exec_command"].contains(lower), let command = Self.text(input["command"] ?? input["cmd"]) {
             fullText = command

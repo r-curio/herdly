@@ -928,11 +928,14 @@ public enum CodexAttentionAdapter {
                       prompts: question.prompts)
     }
 
-    /// `subagents` are the session's running subagents (`CodexSubagentReader`), live only.
+    /// `subagents` are the session's running subagents (`CodexSubagentReader`), live only. The prompt
+    /// and the latest readable tool call (held until its `PostToolUse`) feed the opened row's "you"
+    /// and "now" lines (#401).
     public static func running(from running: AttentionRunning, subagents: [SubagentActivity] = []) -> AgentRunning {
         AgentRunning(session: session(running.session, surface: running.source == .cli ? .cli : .desktop),
-                     turn: running.turn.uuidString, arrivedAt: running.arrivedAt, subagents: subagents,
-                     activityAt: running.activityAt)
+                     turn: running.turn.uuidString, arrivedAt: running.arrivedAt, prompt: running.prompt,
+                     toolName: running.action?.name, toolInput: running.action?.input ?? [:],
+                     subagents: subagents, activityAt: running.activityAt)
     }
 
     /// `subagents` maps a root session to its running subagents (`CodexSubagentReader.activity`); each
