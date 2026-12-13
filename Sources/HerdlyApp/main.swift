@@ -476,6 +476,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     /// The terminal app each Claude CLI card's registry process last walked to, keyed by its Open line
     /// key (`ClaudeLastSeenHost`, #280), so a card no longer live says that app isn't running. Memory only.
     var lastSeenClaudeHosts: [String: TerminalHost] = [:]
+    /// The terminal apps that live Claude CLI sessions' processes walked to, whatever the switches
+    /// (`refreshLiveClaudeSessionHosts`), for a switched-off app's "Sessions seen here." line (#248).
+    @Published var liveClaudeSessionHosts: Set<TerminalHost> = []
     /// Daemon-held sessions whose end check waits on a switched-on host's inventory
     /// (`ReminderScan.awaitingHostInventories`): the iTerm2, Terminal.app and WezTerm scans read while
     /// this is not empty, even with nothing of theirs to show (#265).

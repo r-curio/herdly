@@ -753,6 +753,8 @@ private struct TerminalHostRow<Switch: View, Problem: Hashable, Line: View>: Vie
     let problems: [Problem]
     var location: TerminalLocationRow?
     var choose: () -> Void = {}
+    /// Turns a switched-off app on when live Claude sessions were seen there (#248); nil shows no line.
+    var seenHere: (() -> Void)?
     @Binding var sheet: SetupPreview?
     @ViewBuilder let toggle: Switch
     @ViewBuilder let line: (Problem) -> Line
@@ -791,8 +793,15 @@ private struct TerminalHostRow<Switch: View, Problem: Hashable, Line: View>: Vie
             }
             .padding(.horizontal, SettingsStyle.rowInset)
             .frame(minHeight: 38)
-            if !problems.isEmpty || location?.line != nil {
+            if !problems.isEmpty || location?.line != nil || seenHere != nil {
                 VStack(alignment: .leading, spacing: 6) {
+                    if let seenHere {
+                        CardProblemLine(SwitchedOffHostSessions.line) {
+                            Button(SwitchedOffHostSessions.turnOnTitle, action: seenHere)
+                                .controlSize(.small)
+                                .accessibilityLabel(SwitchedOffHostSessions.turnOnLabel(host))
+                        }
+                    }
                     if let text = location?.line {
                         CardProblemLine(text) {
                             if let title = location?.button {
@@ -932,7 +941,8 @@ private struct GhosttyHostRow: View {
                                                        supported: capabilities.ghostty,
                                                        version: capabilities.ghosttyVersion,
                                                        minimum: CodexSetupRequirements.minimumGhosttyVersion),
-                        badge: row.badge, diagnostics: nil, problems: row.problems, sheet: $sheet) {
+                        badge: row.badge, diagnostics: nil, problems: row.problems,
+                        seenHere: model.seenHereTurnOn(.ghostty), sheet: $sheet) {
             HostSwitch(label: "Enable Ghostty", isOn: $model.ghosttyEnabled)
                 .onChange(of: model.ghosttyEnabled) { _, enabled in model.ghosttyChanged(enabled) }
         } line: { problem in
@@ -953,7 +963,7 @@ private struct TerminalAppHostRow: View {
         let row = model.terminalAppSettingsRow
         TerminalHostRow(host: .terminalApp, version: model.terminalApp.version ?? "Not installed",
                         badge: row.badge.readiness, diagnostics: diagnosticsText(model.terminalApp.diagnostics),
-                        problems: row.problems, sheet: $sheet) {
+                        problems: row.problems, seenHere: model.seenHereTurnOn(.terminalApp), sheet: $sheet) {
             HostSwitch(label: "Enable Terminal.app", isOn: model.hostSwitchBinding(.terminalApp))
         } line: { problem in
             CardProblemLine(problem.message) {
@@ -978,7 +988,7 @@ private struct WezTermHostRow: View {
                         diagnostics: diagnosticsText(state.diagnostics, shown: on),
                         problems: row.problems.filter { $0 != .notFound },
                         location: locations.row(.wezTerm, on: on, scanFoundNothing: row.problems.contains(.notFound)),
-                        choose: { model.chooseTerminal(.wezTerm) }, sheet: $sheet) {
+                        choose: { model.chooseTerminal(.wezTerm) }, seenHere: model.seenHereTurnOn(.wezTerm), sheet: $sheet) {
             HostSwitch(label: "Enable WezTerm", isOn: model.hostSwitchBinding(.wezTerm))
         } line: { CardProblemLine($0.message) }
     }
@@ -999,7 +1009,7 @@ private struct RexHostRow: View {
                         diagnostics: diagnosticsText(state.diagnostics, shown: on),
                         problems: row.problems.filter { $0 != .notFound },
                         location: locations.row(.rex, on: on, scanFoundNothing: row.problems.contains(.notFound)),
-                        choose: { model.chooseTerminal(.rex) }, sheet: $sheet) {
+                        choose: { model.chooseTerminal(.rex) }, seenHere: model.seenHereTurnOn(.rex), sheet: $sheet) {
             HostSwitch(label: "Enable Rex", isOn: model.hostSwitchBinding(.rex))
         } line: { CardProblemLine($0.message) }
     }
@@ -1021,7 +1031,7 @@ private struct HerdrAppHostRow: View {
                         diagnostics: diagnosticsText(state.diagnostics, shown: on),
                         problems: row.problems.filter { $0 != .notFound },
                         location: locations.row(.herdrApp, on: on, scanFoundNothing: row.problems.contains(.notFound)),
-                        choose: { model.chooseTerminal(.herdrApp) }, sheet: $sheet) {
+                        choose: { model.chooseTerminal(.herdrApp) }, seenHere: model.seenHereTurnOn(.herdrApp), sheet: $sheet) {
             HostSwitch(label: "Enable Herdr app", isOn: model.hostSwitchBinding(.herdrApp))
         } line: { CardProblemLine($0.message) }
     }
@@ -1130,7 +1140,8 @@ private struct ITerm2HostRow: View {
         let row = ITerm2Presentation.settingsRow(on: on, installed: state.installed, access: state.access,
                                                  scan: state.scan, inUse: state.inUse)
         TerminalHostRow(host: .iTerm2, version: state.installed ? (state.version ?? "Installed") : "Not installed",
-                        badge: row.badge, diagnostics: diagnosticsText(diagnostics, shown: on), problems: row.problems, sheet: $sheet) {
+                        badge: row.badge, diagnostics: diagnosticsText(diagnostics, shown: on), problems: row.problems,
+                        seenHere: model.seenHereTurnOn(.iTerm2), sheet: $sheet) {
             HostSwitch(label: "Enable iTerm2", isOn: model.hostSwitchBinding(.iTerm2))
         } line: { problem in
             CardProblemLine(problem.message) {
