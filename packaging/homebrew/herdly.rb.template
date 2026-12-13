@@ -1,0 +1,40 @@
+# Herdly's Homebrew cask. scripts/publish-release.sh fills in the version and checksum and pushes it
+# to the tap repository r-curio/homebrew-tap: brew install --cask r-curio/tap/herdly
+cask "herdly" do
+  version "@VERSION@"
+  sha256 "@SHA256@"
+
+  url "https://github.com/r-curio/herdly/releases/download/v#{version}/Herdly-#{version}.dmg",
+      verified: "github.com/r-curio/herdly/"
+  name "Herdly"
+  desc "Notch companion for local Codex and Claude Code sessions"
+  homepage "https://getherdly.app/"
+
+  livecheck do
+    url "https://getherdly.app/appcast.xml"
+    strategy :sparkle, &:short_version
+  end
+
+  # Herdly updates itself through Sparkle once installed, so brew upgrade leaves it alone.
+  auto_updates true
+  depends_on arch: :arm64
+  depends_on macos: :sonoma
+
+  app "Herdly.app"
+
+  uninstall quit: "dev.rcurio.herdly"
+
+  # Herdly's support folder holds the hook helper your agents call, so zap leaves it: use
+  # Herdly's Settings › General › Uninstall… to disconnect your agents and remove it.
+  zap trash: [
+    "~/Library/Caches/dev.rcurio.herdly",
+    "~/Library/HTTPStorages/dev.rcurio.herdly",
+    "~/Library/Preferences/dev.rcurio.herdly.plist",
+  ]
+
+  caveats <<~EOS
+    Before you remove Herdly with brew, choose Uninstall… in Herdly's Settings › General. It
+    disconnects Codex and Claude Code and removes everything Herdly set up. brew uninstall removes
+    only the app, and agents connected to Herdly keep calling its helper.
+  EOS
+end

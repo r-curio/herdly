@@ -67,12 +67,13 @@ The script refuses to notarize with anything other than a Developer ID Applicati
 
 ### Get a build
 
-- [GitHub Releases](https://github.com/r-curio/herdly/releases) will carry `notarized` builds. There is no current Herdly release yet, so build from source as [above](#build-from-a-clean-checkout).
+- **Download:** [getherdly.app/download](https://getherdly.app/download) starts the download of the newest notarized disk image, `Herdly-<version>.dmg`, from [GitHub Releases](https://github.com/r-curio/herdly/releases). Each release also carries the zip, a `Herdly-<version>.sha256` checksum file and the build manifest. Until the first release is published, build from source as [above](#build-from-a-clean-checkout).
+- **Homebrew:** `brew install --cask r-curio/tap/herdly` installs the same disk image from the [tap](https://github.com/r-curio/homebrew-tap). Herdly then updates itself, so `brew upgrade` leaves it alone.
 - Each CI run uploads the `Herdly-unsigned-dev` artifact (zip, disk image, checksums and manifest) to its run page. Downloading it requires signing in to GitHub.
 
 ### Install the app
 
-1. Check the checksum: `shasum -a 256 -c Herdly-<version>+<build>-<label>.dmg.sha256` (or `.zip.sha256` for the zip).
+1. Check the checksum: for a release, `shasum -a 256 -c --ignore-missing Herdly-<version>.sha256` in the folder you downloaded to; for a package you built, `shasum -a 256 -c Herdly-<version>+<build>-<label>.dmg.sha256` (or `.zip.sha256`). Homebrew checks it for you.
 2. Open the disk image and drag `Herdly.app` onto the Applications link, or unzip the zip and move `Herdly.app` to `/Applications` or `~/Applications`. Herdly does not install itself or add a login item unless you explicitly turn on **Launch at login**. Connect Codex copies the helper out of the bundle (see below), so moving or replacing the app later does not break an existing Codex connection. macOS owns login-item registration separately; after moving or replacing the app, open Herdly's General settings and check the status macOS reports.
 3. For an `unsigned-dev` or `dev-signed` build, the first open is refused by Gatekeeper. Open **System Settings › Privacy & Security**, scroll to the message about Herdly, and choose **Open Anyway**, or run `xattr -d com.apple.quarantine /Applications/Herdly.app` and open it again. A `notarized` build opens directly.
 4. Herdly launches as a menu-bar app, its status item the Herdly mark, with no Dock icon, and opens its onboarding window because no setup exists yet.
@@ -132,7 +133,7 @@ An update runs off the main thread with empty input, a five-minute limit, and it
 
 A `notarized` build checks for a new version once a day. When there is one, the menu item reads **Update to <version>**; choose it to read what changed and install. Nothing is downloaded or installed before that. To check yourself, choose **Check for Updates** in the menu. To stop the daily check, turn off **Settings › General › Updates › Check for updates daily**. Updating replaces only the app: your agents stay connected, and Herdly refreshes its own helper as described under [Connect Codex](#connect-codex).
 
-Builds from source, CI artifacts and other labels never check; replace them by hand. No release is published yet, and neither is the update feed, `https://getherdly.app/appcast.xml`. How updates are hosted and signed is in [ADR 0029](adr/0029-update-herdly-through-sparkle.md), and the release steps are in [Releasing](releasing.md).
+Builds from source, CI artifacts and other labels never check; replace them by hand. A Homebrew install is a `notarized` build, so it updates itself the same way. The update feed, `https://getherdly.app/appcast.xml`, follows the newest published release; no release is published yet. How updates are hosted and signed is in [ADR 0029](adr/0029-update-herdly-through-sparkle.md), and the release steps are in [Releasing](releasing.md).
 
 ## Permissions macOS may ask for
 
@@ -182,6 +183,8 @@ Two features use your own tools and accounts: [session names](claude-setup.md#ha
 In **Settings → General**, choose **Uninstall…** at the bottom and confirm. Herdly disconnects Codex and every Claude folder it set up, turns off launch at login, signs out of the accounts you added under Usage, deletes its support folder, preferences, update caches and any phone-alert Keychain item, asks macOS to reset its Automation permissions, moves itself to the Trash and quits. Agent settings lose only what Herdly added. If an agent can't be disconnected, Herdly says why and stays installed, so you can fix that and try again. That includes an agent folder on a drive that isn't connected: connect it first. A folder you renamed or moved since setup looks deleted, so put it back before uninstalling, or remove the entries that run `HerdlyHook` from its settings yourself. A request that was still waiting can leave an empty events folder behind in `~/Library/Application Support/Herdly`.
 
 Dragging `Herdly.app` to the Trash removes only the app. The agents keep running Herdly's helper, and a reinstall skips onboarding.
+
+Installed with Homebrew? Choose **Uninstall…** first, then run `brew uninstall --cask herdly`. On its own, `brew uninstall` is the same as dragging the app to the Trash. `brew uninstall --zap --cask herdly` also removes Herdly's preferences and update caches, but never its support folder, because your agents' hooks still run the helper kept there until you choose **Uninstall…**.
 
 ### If you deleted Herdly without disconnecting
 

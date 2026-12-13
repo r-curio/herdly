@@ -16,7 +16,7 @@ Only a copy that macOS confirms is Herdly, signed with a Developer ID Applicatio
 
 ## Where updates come from
 
-- **Feed:** `https://getherdly.app/appcast.xml`, on the maintainer's own domain (chosen 2026-12-10). The address is built into every copy, so it has to outlive any one host. `HERDLY_FEED_URL` in `scripts/build-app.sh` holds it, and `package-app.sh` refuses to notarize a build without a feed. Nothing is published there yet.
+- **Feed:** `https://getherdly.app/appcast.xml`, on the maintainer's own domain (chosen 2026-12-10). The address is built into every copy, so it has to outlive any one host. `HERDLY_FEED_URL` in `scripts/build-app.sh` holds it, and `package-app.sh` refuses to notarize a build without a feed. Since 2026-12-14 (maintainer decision) the site answers that address with a redirect to the `appcast.xml` attached to the newest published GitHub release, so publishing a release is what offers it and the site needs no deploy per release. The domain still owns the address: a later host only has to keep answering it. Nothing is published there yet.
 - **Downloads:** the notarized disk image on the GitHub release. The feed only links to it.
 - **What the hosts see:** an ordinary download request with the Mac's IP address and the Herdly and Sparkle versions. Sparkle's system profile is off.
 
@@ -25,7 +25,7 @@ If the feed can't be reached or is missing, a daily check shows nothing and Herd
 ## How updates are signed
 
 - **Apple:** Developer ID and notarization, as for any release.
-- **Sparkle:** an EdDSA key used only for Herdly. The public half is in `scripts/build-app.sh`. The private half is in the maintainer's login Keychain (account `dev.rcurio.herdly`), never in the repository or CI. An offline backup is required before the first release ([steps](../releasing.md#once-before-the-first-release)).
+- **Sparkle:** an EdDSA key used only for Herdly. The public half is in `scripts/build-app.sh`. The private half is in the maintainer's login Keychain (account `dev.rcurio.herdly`), never in the repository or CI. Since 2026-12-14 (maintainer decision) CI builds, signs with Developer ID and notarizes each release from its version tag and leaves it as a draft; the maintainer signs the feed on their own Mac with `scripts/sign-release.sh` and publishes with `scripts/publish-release.sh` ([Releasing](../releasing.md)). Keeping the key out of CI was chosen over a fully automated release. An offline backup is required before the first release ([steps](../releasing.md#once-before-the-first-release)).
 - **Checked before anything is opened:** `SUVerifyUpdateBeforeExtraction` checks the image before extracting it. `SURequireSignedFeed` checks the feed and its release notes, so someone who takes over the website or the GitHub release can't offer an update of their own.
 
 If the private key is lost, Sparkle accepts a new key only from a disk image signed with the same Developer ID, and only after the signed feed has failed for 20 days. That is why updates ship as a disk image. Losing the key and the Developer ID certificate together would strand every installed copy.
