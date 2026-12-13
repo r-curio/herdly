@@ -128,6 +128,11 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft)" = true ] \
               || { echo "::error::$GITHUB_REF_NAME is already published"; exit 1; }
+            # A signed feed names one exact image; never swap the image out from under it.
+            assets=$(gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name')
+            if printf '%s\n' "$assets" | grep -Fx appcast.xml >/dev/null; then
+              echo "::error::the draft already has a signed appcast.xml; delete the draft to rebuild"; exit 1
+            fi
             gh release upload "$GITHUB_REF_NAME" "$up"/* --clobber
           else
             gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Herdly $VERSION" \
