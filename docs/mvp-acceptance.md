@@ -41,7 +41,8 @@ Run this on the packaged artifact after checking its checksum, and note its mani
 
 | # | Step | Expected | Result |
 | --- | --- | --- | --- |
-| I1 | `shasum -a 256 -c` on the zip, unzip, move to `/Applications`, open. | A `notarized` build opens without a Gatekeeper warning (an `unsigned-dev` build is refused once and needs Open Anyway) and launches as a menu-bar app that opens its onboarding window on a first launch with no setup. | |
+| I1 | Download `Herdly-<version>.dmg` and `Herdly-<version>.sha256` from the release (or the draft), run `shasum -a 256 -c --ignore-missing Herdly-<version>.sha256`, open the image and drag Herdly to Applications, open it. | A `notarized` build opens without a Gatekeeper warning (an `unsigned-dev` build is refused once and needs Open Anyway) and launches as a menu-bar app that opens its onboarding window on a first launch with no setup. | |
+| I1b | On a Mac or account without Herdly, after the release is published: `brew install --cask r-curio/tap/herdly`, then open Herdly. | Homebrew verifies the checksum and installs `/Applications/Herdly.app`; it opens as in I1. `brew info --cask herdly` shows the version and the Uninstall caveat. | |
 | I2 | Before Configure Codex, copy `~/.codex/config.toml` and `~/.codex/hooks.json` aside. In **Settings → Agents**, choose the Codex row's **⋯ → Show Setup Changes…**. | Preview lists the versions from the requirements table as supported and shows every line it would add. | |
 | I3 | Turn on the Codex row's switch (runs Configure Codex). Diff both files against the copies. | Only the lines listed under "Connect Codex" in install.md were added; approval and sandbox settings unchanged. Helper present at `~/Library/Application Support/Herdly/HerdlyHook`. | |
 | I4 | Start a new `codex` session in Ghostty and answer Codex's trust prompt. | Herdly shows connected; the session's row appears with a session-id title. | |
@@ -108,15 +109,22 @@ Host-specific lines, added to the same evidence file:
 | S1 | **Mute sound** in the menu, complete a turn while away. | Card opens silently; unmute and the next one sounds once. | |
 | S2 | Quit Herdly, complete a turn while it is quit, relaunch, leave Codex. | The completion returns silently with "Queued before Herdly last started. You may already have seen this result; Herdly cannot verify it.", and offers **Open Session** and Dismiss. | |
 | S3 | Kill Herdly with `kill -9` after a completion queued, relaunch. | Same item returns silently; dismissals made before the kill are kept. | |
-| M1–M7 | The seven lines of the operator walkthrough in [notch-placement.md](notch-placement.md): two displays, freeze during interaction, disconnect/reconnect, deadline independence, keyboard, VoiceOver, Spaces and full screen. | As written there. | |
+| M1–M12 | Every line of the [operator walkthrough](notch-placement.md#operator-walkthrough-to-record-before-release) in notch-placement.md, numbered as there, including line 12, Pinned display. | As written there. | |
 
 ### 3f. Remove
 
 | # | Step | Expected | Result |
 | --- | --- | --- | --- |
-| R1 | Turn off the Codex row's switch (runs Undo Setup), then diff `config.toml` and `hooks.json` against the copies from I2. | Identical to the copies, or differing only in lines Codex itself rewrote since. Helper, events and backups gone. | |
-| R2 | Quit Herdly, delete the app, start a new `codex` session. | Codex runs normally with no hook errors; nothing references Herdly. | |
-| R3 | Delete `~/Library/Application Support/Herdly` and the preferences plist. | Nothing else on the system changes. | |
+Removal is **Settings › General › Uninstall…** (#527); [install.md](install.md#uninstall) says what it removes. Before R1, copy `~/.claude/settings.json` (and any other Claude folder you connected) aside as well, next to the Codex copies from I2, and turn on Launch at login.
+
+| # | Step | Expected | Result |
+| --- | --- | --- | --- |
+| R1 | Turn off the Codex row's switch (runs Undo Setup), diff `config.toml` and `hooks.json` against the copies from I2, then turn it on again. | Identical to the copies, or differing only in lines Codex itself rewrote since. Turning it on again restores the connection. | |
+| R2 | With a Claude session open, choose **Uninstall…** and confirm. | Herdly disconnects Codex and every Claude folder, then quits. The app is in the Trash; `~/Library/Application Support/Herdly`, `~/Library/Preferences/dev.rcurio.herdly.plist`, `~/Library/Caches/dev.rcurio.herdly` and `~/Library/HTTPStorages/dev.rcurio.herdly` are gone; Login Items no longer lists Herdly; System Settings › Privacy & Security › Automation lists no Herdly entry. | |
+| R3 | Diff every agent file against its copy. | No line Herdly added is left; nothing else changed, apart from lines an agent rewrote itself. | |
+| R4 | Start a new `codex` session and a new `claude` session, and trigger one approval in each. | Both run normally with no hook errors and ask in their own prompts; nothing references Herdly. | |
+| R5 | Make an agent impossible to disconnect (for example, connect a Claude folder, then rename it), reinstall, and choose **Uninstall…**. | Herdly says which agent it couldn't disconnect and why, and stays installed with everything else untouched. Put the folder back and Uninstall again. | |
+| R6 | Homebrew route: install as in I1b, connect one agent, choose **Uninstall…**, then `brew uninstall --zap --cask herdly`. | Uninstall behaves as in R2; brew reports the app already gone and removes only what is left of its caches and preferences. | |
 
 ### 3g. Launch at login
 
