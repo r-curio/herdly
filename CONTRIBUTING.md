@@ -48,6 +48,12 @@ If a setup experiment leaves your real Codex configuration in a bad state and He
 - Never touch real agent configuration (`~/.codex`, `~/.claude`) in code, tests, or scripts; use isolated paths.
 - Never paste transcripts, secrets, or personal paths into the PR, its evidence, or commits.
 
+## Continuous integration
+
+Every pull request and every push to `main` runs the [macOS workflow](.github/workflows/macos.yml) on a clean `macos-15` runner: a whitespace check on the PR's changes, a parse check of `scripts/*.sh`, the feedback relay's tests, `swift test`, an unsigned development package and its smoke test. The package (zip, disk image, checksums and manifest) is attached to the run as `Herdly-unsigned-dev`. A newer push to the same PR cancels the older run. The tests use fixtures, temporary folders and injected clocks rather than timing, so a failure is a real failure: if one passes on a rerun, open an issue with the run link rather than rerunning until it's green.
+
+Signed releases are built by a separate [Release workflow](.github/workflows/release.yml) when the maintainer pushes a version tag; it needs the maintainer's signing secrets and never runs on pull requests. See [Releasing](docs/releasing.md).
+
 ## Development tools
 
 ### Preview the notch with sample items
