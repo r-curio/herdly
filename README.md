@@ -62,10 +62,8 @@ More in [Known limitations](docs/install.md#known-limitations).
 
 ## Install
 
-Once 0.1.0 is out:
-
 - Download the disk image from [getherdly.app/download](https://getherdly.app/download) (or [GitHub Releases](https://github.com/r-curio/herdly/releases)), open it and drag Herdly to Applications; or
-- `brew install --cask r-curio/tap/herdly`.
+- with Homebrew: `brew tap r-curio/tap && brew trust --cask r-curio/tap/herdly && brew install --cask herdly`. Homebrew 7 only loads casks from taps you trust; this trusts just Herdly's.
 
 Herdly opens a short setup the first time. It checks for updates once a day and installs one only when you choose to. To remove it, choose **Uninstall…** in Settings › General: it disconnects your agents first, then removes itself. Permissions, supported agent versions and removal by hand are in [docs/install.md](docs/install.md).
 

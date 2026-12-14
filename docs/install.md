@@ -67,8 +67,8 @@ The script refuses to notarize with anything other than a Developer ID Applicati
 
 ### Get a build
 
-- **Download:** [getherdly.app/download](https://getherdly.app/download) starts the download of the newest notarized disk image, `Herdly-<version>.dmg`, from [GitHub Releases](https://github.com/r-curio/herdly/releases). Each release also carries the zip, a `Herdly-<version>.sha256` checksum file and the build manifest. Until the first release is published, build from source as [above](#build-from-a-clean-checkout).
-- **Homebrew:** `brew install --cask r-curio/tap/herdly` installs the same disk image from the [tap](https://github.com/r-curio/homebrew-tap). Herdly then updates itself, so `brew upgrade` leaves it alone.
+- **Download:** [getherdly.app/download](https://getherdly.app/download) starts the download of the newest notarized disk image, `Herdly-<version>.dmg`, from [GitHub Releases](https://github.com/r-curio/herdly/releases). Each release also carries the zip, a `Herdly-<version>.sha256` checksum file and the build manifest.
+- **Homebrew:** `brew tap r-curio/tap && brew trust --cask r-curio/tap/herdly && brew install --cask herdly` installs the same disk image from the [tap](https://github.com/r-curio/homebrew-tap). Homebrew 7 refuses casks from a tap you haven't trusted, so the middle step trusts Herdly's cask only. Herdly then updates itself, so `brew upgrade` leaves it alone.
 - Each CI run uploads the `Herdly-unsigned-dev` artifact (zip, disk image, checksums and manifest) to its run page. Downloading it requires signing in to GitHub.
 
 ### Install the app
