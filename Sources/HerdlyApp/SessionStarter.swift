@@ -113,13 +113,18 @@ final class SessionStarter {
             // Opening a file needs no Automation access, unlike `do script`, and always makes a new window or tab.
             guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: TerminalAppNavigation.bundleIdentifier)
             else { return false }
-            return await open([start.command], with: app, activates: false)
+            return await open([start.command], with: app, activates: false, launchArguments: terminalLaunchArguments)
         case .herdrApp:
             return await HerdrAppNavigation.start(start, folder: folder)
         default:
             return false
         }
     }
+
+    /// Used only when this start launches Terminal.app, and only for that run of it: Terminal skips the windows
+    /// it would restore, and the click's sessions open as tabs of one window. Terminal keeps preferring tabs
+    /// until it quits. An already running Terminal is left as it is, so each session gets its own window.
+    static let terminalLaunchArguments = ["-ApplePersistenceIgnoreState", "YES", "-AppleWindowTabbingMode", "always"]
 
     /// Opens an agent's desktop app on its own link, in that app only.
     static func openDesktopApp(_ attempt: SessionStartAttempt, app: URL?) async -> Bool {
@@ -128,9 +133,11 @@ final class SessionStarter {
         return await open([link], with: app, activates: true)
     }
 
-    private static func open(_ urls: [URL], with app: URL, activates: Bool) async -> Bool {
+    /// `launchArguments` reach the app only if this call launches it.
+    private static func open(_ urls: [URL], with app: URL, activates: Bool, launchArguments: [String] = []) async -> Bool {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = activates
+        configuration.arguments = launchArguments
         configuration.addsToRecentItems = false
         return (try? await NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: configuration)) != nil
     }
