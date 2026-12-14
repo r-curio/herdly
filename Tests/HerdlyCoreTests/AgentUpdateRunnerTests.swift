@@ -150,7 +150,18 @@ private func pipeEnds(of pid: pid_t) -> [Int32: (own: UInt64, peer: UInt64)] {
         var line = [UInt8](repeating: 0, count: 32)
         let count = read(fifos[0].descriptor, &line, line.count)
         let update = pid_t(String(decoding: line.prefix(max(0, count)), as: UTF8.self).trimmingCharacters(in: .newlines)) ?? -1
-        let updatePipes = pipeEnds(of: update).filter { $0.key == 1 || $0.key == 2 }.values.flatMap { [$0.own, $0.peer] }
+        // Both ends of stdout's and stderr's pipes. One kernel listing can come back short on a busy
+        // runner (seen once on CI: 2 of the 4), so read again until it is whole, within the patience.
+        func readUpdatePipes() -> Set<UInt64> {
+            Set(pipeEnds(of: update).filter { $0.key == 1 || $0.key == 2 }.values.flatMap { [$0.own, $0.peer] })
+                .subtracting([0])
+        }
+        var updatePipes = readUpdatePipes()
+        let listed = Date().addingTimeInterval(ChildProcessTiming.patience)
+        while updatePipes.count < 4, Date() < listed {
+            usleep(20_000)
+            updatePipes = readUpdatePipes()
+        }
 
         // Inherits every descriptor not marked close-on-exec, as a `Process` child does. It stays
         // suspended, so it runs nothing and holds other tests' descriptors only for this check.
@@ -172,8 +183,8 @@ private func pipeEnds(of pid: pid_t) -> [Int32: (own: UInt64, peer: UInt64)] {
         finishUpdate()
 
         #expect(spawned == 0)
-        #expect(Set(updatePipes).subtracting([0]).count == 4)   // Both ends of stdout's and stderr's pipes.
-        #expect(Set(inherited).isDisjoint(with: Set(updatePipes).subtracting([0])))
+        #expect(updatePipes.count == 4)
+        #expect(Set(inherited).isDisjoint(with: updatePipes))
         #expect(result == .finished(status: 0, output: Data("done\n".utf8), errors: Data()))
     }
 }
