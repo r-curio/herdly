@@ -1,5 +1,6 @@
 # Herdly's Homebrew cask. scripts/publish-release.sh fills in the version and checksum and pushes it
-# to the tap repository r-curio/homebrew-tap: brew install --cask r-curio/tap/herdly
+# to the tap repository r-curio/homebrew-tap. Install:
+#   brew tap r-curio/tap && brew trust --cask r-curio/tap/herdly && brew install --cask herdly
 cask "herdly" do
   version "@VERSION@"
   sha256 "@SHA256@"
