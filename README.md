@@ -11,7 +11,9 @@
 
 A native macOS companion for local Codex and Claude Code sessions. Keep using your agents normally; Herdly shows activity and requests for attention in a compact notch while you work elsewhere.
 
-<!-- Screenshot placeholder: add a picture of the notch and its queue here, e.g. docs/brand/screenshot.png. -->
+<p align="center"><img src="docs/brand/notch-approval.gif" alt="Herdly's notch over a notes app: a Claude Code request to run a staging migration, with a 29-second countdown and Allow once, Deny and Open buttons" width="744"></p>
+
+More clips (answering a question, opening a session, usage limits) are on [getherdly.app](https://getherdly.app).
 
 ## Status
 
