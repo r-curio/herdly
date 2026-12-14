@@ -23,7 +23,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
       - name: Toolchain
@@ -47,7 +47,7 @@ jobs:
       - name: Checksum
         run: cat output/dist/*.sha256 output/dist/*.manifest.json
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Herdly-unsigned-dev
           path: |
