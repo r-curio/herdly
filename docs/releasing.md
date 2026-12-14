@@ -45,22 +45,23 @@ The Homebrew tap is [r-curio/homebrew-tap](https://github.com/r-curio/homebrew-t
 ## Each release
 
 1. **Prepare.** On an up-to-date `main`, set the version in `HERDLY_VERSION` in both `scripts/build-app.sh` and `scripts/package-app.sh`. In `CHANGELOG.md`, give that version's section its date: `## 0.1.0 (2026-12-20)`. Merge that. The build number is the commit count, so it grows with every merge; Sparkle compares build numbers, not versions.
-2. **Tag** that commit on `main` and push the tag:
+2. **Dry-run it (optional).** In GitHub, Actions › Release › Run workflow, on `main`, with the version. It runs the tag checks, the tests and an unsigned package, and attaches the release files and notes to the run, with no secrets and no release. Or: `gh workflow run release.yml --repo r-curio/herdly --ref main -f version=0.1.0`.
+3. **Tag** that commit on `main` and push the tag:
 
    ```sh
    git tag -s v0.1.0 -m "Herdly 0.1.0" && git push origin v0.1.0
    ```
 
    The workflow refuses a tag whose version doesn't match both scripts, whose changelog section is missing or undated, or that isn't on `main`. Notarization takes from a few minutes to about an hour. If a run fails, fix the cause and rerun the job; it replaces the draft's files and never touches a published release. Use `git tag -a` if you don't sign tags.
-3. **Check the draft.** Download `Herdly-<version>.dmg` from the draft and run the packaged checks in [MVP acceptance](mvp-acceptance.md) on it.
-4. **Sign the feed.** macOS may ask to let Sparkle's tools use the signing key; choose Allow.
+4. **Check the draft.** Download `Herdly-<version>.dmg` from the draft and run the packaged checks in [MVP acceptance](mvp-acceptance.md) on it.
+5. **Sign the feed.** macOS may ask to let Sparkle's tools use the signing key; choose Allow.
 
    ```sh
    sh scripts/sign-release.sh 0.1.0
    ```
 
    It refuses an image that doesn't match its checksum or manifest, isn't notarized, or wasn't built from the commit the tag names. Don't edit `appcast.xml` afterwards: its signature would no longer match.
-5. **Publish.** This is the step that offers the update to every copy:
+6. **Publish.** This is the step that offers the update to every copy:
 
    ```sh
    sh scripts/publish-release.sh 0.1.0

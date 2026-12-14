@@ -5,6 +5,9 @@ name: Release
 # the Sparkle key stays on the maintainer's Mac (ADR 0029). After this run the maintainer runs
 # scripts/sign-release.sh, then scripts/publish-release.sh (docs/releasing.md).
 #
+# Run it by hand (Actions › Release › Run workflow) for a dry run: the same checks, tests and
+# release files from an unsigned package, attached to the run. No secrets, no signing, no release.
+#
 # Repository secrets (docs/releasing.md#ci-secrets):
 #   DEVELOPER_ID_P12_BASE64, DEVELOPER_ID_P12_PASSWORD   the Developer ID Application certificate
 #   NOTARY_API_KEY_BASE64, NOTARY_API_KEY_ID, NOTARY_API_ISSUER_ID   an App Store Connect API key
@@ -12,6 +15,11 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to dry-run, as in CHANGELOG.md (for example 0.1.0)"
+        required: true
 
 permissions:
   contents: write
@@ -32,9 +40,11 @@ jobs:
 
       - name: Check the tag matches the version, the changelog and main
         id: version
+        env:
+          DRY_RUN_VERSION: ${{ inputs.version }}
         run: |
           set -eu
-          version="${GITHUB_REF_NAME#v}"
+          version="${DRY_RUN_VERSION:-${GITHUB_REF_NAME#v}}"
           for f in scripts/build-app.sh scripts/package-app.sh; do
             grep -Fq "HERDLY_VERSION=\"\${HERDLY_VERSION:-$version}\"" "$f" \
               || { echo "::error::$f does not set version $version"; exit 1; }
@@ -57,6 +67,7 @@ jobs:
         run: swift test
 
       - name: Import the signing certificate and notary key
+        if: github.event_name == 'push'
         env:
           P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
           P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
@@ -95,9 +106,17 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Package, sign and notarize
+        if: github.event_name == 'push'
         run: sh scripts/package-app.sh
 
+      - name: Package unsigned (dry run)
+        if: github.event_name != 'push'
+        run: |
+          sh scripts/package-app.sh
+          output/Herdly.app/Contents/MacOS/Herdly --smoke-test
+
       - name: Check the package
+        if: github.event_name == 'push'
         run: |
           set -eu
           output/Herdly.app/Contents/MacOS/Herdly --smoke-test
@@ -108,15 +127,14 @@ jobs:
           xcrun stapler validate output/dist/*-notarized.dmg
           spctl --assess --type open --context context:primary-signature --verbose=2 output/dist/*-notarized.dmg
 
-      - name: Draft the GitHub release
+      - name: Assemble the release files
         env:
-          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -eu
           up="$RUNNER_TEMP/upload"
           mkdir "$up"
-          base=$(basename output/dist/*-notarized.dmg .dmg)
+          base=$(basename output/dist/*.dmg .dmg)
           # The feed and the Homebrew cask download Herdly-<version>.dmg; the manifest keeps the
           # full build name and checksums, and sign-release.sh checks the image against it.
           cp "output/dist/$base.dmg" "$up/Herdly-$VERSION.dmg"
@@ -125,6 +143,27 @@ jobs:
           (cd "$up" && shasum -a 256 "Herdly-$VERSION.dmg" "Herdly-$VERSION.zip" > "Herdly-$VERSION.sha256")
           awk -v heading="## $VERSION" 'index($0, "## ") == 1 { inside = ($0 == heading || index($0, heading " ") == 1); next } inside' \
             CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md" || { echo "::error::the $VERSION notes are empty"; exit 1; }
+          cat "$up/Herdly-$VERSION.sha256"
+
+      - name: Attach the dry run's files
+        if: github.event_name != 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dry-run
+          path: |
+            ${{ runner.temp }}/upload/*
+            ${{ runner.temp }}/notes.md
+          if-no-files-found: error
+
+      - name: Draft the GitHub release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -eu
+          up="$RUNNER_TEMP/upload"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft)" = true ] \
               || { echo "::error::$GITHUB_REF_NAME is already published"; exit 1; }
@@ -138,7 +177,6 @@ jobs:
             gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Herdly $VERSION" \
               --notes-file "$RUNNER_TEMP/notes.md" "$up"/*
           fi
-          cat "$up/Herdly-$VERSION.sha256"
 
       - name: Remove the keychain
         if: always()
