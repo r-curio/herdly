@@ -4,7 +4,7 @@
 
 Herdly is a native macOS companion for a developer running several local Codex and Claude Code sessions while working in other apps. One shared notch shows work in progress, questions, approval requests, and completions, with actions for returning to the originating session. The user continues launching and using each agent normally; the agents must remain usable when Herdly is closed or unavailable.
 
-The supported surfaces are the Codex desktop app; Codex CLI and Claude Code in iTerm2, Terminal.app, WezTerm and Ghostty tabs, Rex blocks and Herdr app terminals, and tmux, Zellij and herdr panes hosted in them; and Claude Code sessions in Claude Desktop's Code tab. Each host has its own switch in Settings. The scope and its exclusions are in [Product behavior](docs/product.md#initial-supported-surfaces). Remote and SSH sessions, other agents, the other terminals and editors listed there, split-pane targeting outside Rex and the Herdr app, and other operating systems are outside the scope. Exact Codex desktop conversation focus remains deferred; opening a task is not proof that its result was read.
+The supported surfaces are the Codex desktop app; Codex CLI and Claude Code in iTerm2, Terminal.app, WezTerm and Ghostty tabs, Rex blocks and Herdr app terminals, and tmux, Zellij and herdr panes hosted in them; Claude Code sessions in Claude Desktop's Code tab; and Claude Code and Codex sessions in T3 Code. Each host has its own switch in Settings. The scope and its exclusions are in [Product behavior](docs/product.md#initial-supported-surfaces). Remote and SSH sessions, other agents, the other terminals and editors listed there, split-pane targeting outside Rex and the Herdr app, and other operating systems are outside the scope. Exact Codex desktop conversation focus remains deferred; opening a task is not proof that its result was read.
 
 ### Sources of truth
 
@@ -126,7 +126,7 @@ Never change the user's real hook or permission configuration merely to run test
 | Changing or investigating | Read first |
 | --- | --- |
 | Desktop events | [Desktop integration](docs/desktop-live-integration.md), [desktop read state](docs/desktop-read-state.md) |
-| CLI targeting | [CLI integration](docs/cli-notch-integration.md), ADRs 0004–0005, 0008–0009, 0011–0016 and 0026 in [decisions](docs/adr) |
+| CLI targeting | [CLI integration](docs/cli-notch-integration.md), ADRs 0004–0005, 0008–0009, 0011–0016, 0026 and 0030 in [decisions](docs/adr) |
 | Approvals and reminders | [Approval reconciliation](docs/approval-reconciliation.md), [product behavior](docs/product.md) |
 | Questions and daemon responses | [User-input requests](docs/user-input-requests.md), ADRs 0006–0007, 0010, 0017 and 0021 in [decisions](docs/adr) |
 | Follow-up prompts | [Session replies](docs/session-replies.md); verify transport scope and live evidence separately |

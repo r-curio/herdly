@@ -160,19 +160,23 @@ public struct RunningRowDetails: Equatable, Sendable {
     public let now: Now?
     public let you: You?
     /// The "where" line: "Codex CLI", "Codex Desktop" or "Claude Code", then " · <terminal>" when known.
+    /// A T3 Code session reads "Codex · T3 Code" or "Claude Code · T3 Code".
     public let place: String
 
     /// `host` is the terminal app or multiplexer whose inventory last showed the session, if any.
     /// `now` decides which call "now" names (`AgentRunning.shownCall(at:)`): a quiet row keeps its
     /// unfinished call however old (#419).
-    public static func make(_ running: AgentRunning, host: TerminalHost?, now time: Double) -> RunningRowDetails {
-        let source = running.identity.session.sourceLabel
+    public static func make(_ running: AgentRunning, host: TerminalHost?, inT3Code: Bool = false,
+                            now time: Double) -> RunningRowDetails {
+        let session = running.identity.session
+        let source = inT3Code && session.source == .codex ? "Codex" : session.sourceLabel
+        let app = inT3Code ? T3Code.displayName : host?.displayName
         let you = Self.you(running)
         var now = running.shownCall(at: time).flatMap { Self.now(toolName: $0.name, toolInput: $0.input) }
         if now == nil && you == nil {
             now = Now(text: "Unknown", full: nil, disclosureTitle: nil, isUnknown: true)
         }
-        return RunningRowDetails(now: now, you: you, place: source + (host.map { " · " + $0.displayName } ?? ""))
+        return RunningRowDetails(now: now, you: you, place: source + (app.map { " · " + $0 } ?? ""))
     }
 
     /// The "now" line for one tool call, or nil without a tool name. A subagent's latest action

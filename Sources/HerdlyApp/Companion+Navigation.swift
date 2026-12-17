@@ -18,7 +18,7 @@ extension Companion {
         if identity.source == .claude {
             openClaude(identity)
         } else if let session = codexSession(identity) {
-            if isCodexTerminalSession(identity) { openCLI(session) } else { openDesktop(session) }
+            if isCodexTerminalSession(identity) { openCLI(session) } else { openCodexOutsideTerminal(session) }
         } else {
             refresh()
         }
@@ -36,6 +36,8 @@ extension Companion {
     /// falls back to raising the session's app (ADR 0015) is decided at click time; the card looks
     /// the same either way.
     func canOpenClaude(_ identity: AgentSessionIdentity) -> Bool {
+        // T3 Code stops idle agents but keeps their threads, so an ended session still opens there.
+        if isEndedT3CodeSession(identity) { return true }
         guard identity.source == .claude, identity.surface == .cli,
               !liveClaudeSessions.isEmpty,
               let configuredScopes = configuredClaudeNavigationScopes(),
@@ -115,6 +117,11 @@ extension Companion {
         // A Claude Desktop session has no terminal: Claude Desktop's own link opens it (#471).
         if isClaudeDesktopSession(identity) {
             openClaudeInDesktop(identity, request: request)
+            return
+        }
+        // A T3 Code session has none either: T3 Code's own link opens its thread (ADR 0030).
+        if isT3CodeSession(identity) {
+            openClaudeInT3Code(identity, request: request)
             return
         }
         let herdrKey = HerdrSessionKey(agent: .claude, sessionID: identity.session)
@@ -482,11 +489,11 @@ extension Companion {
     }
     func openReminder(_ item: Reminder) {
         if cliSessions.contains(item.session_id) { openCLI(item.session_id) }
-        else { taskID = item.session_id.uuidString; openTestTask() }
+        else { openCodexOutsideTerminal(item.session_id) }
     }
     func openAttentionSession(source: AttentionSource, session: UUID) {
         if source == .cli { openCLI(session) }
-        else { taskID = session.uuidString; openTestTask() }
+        else { openCodexOutsideTerminal(session) }
     }
 
     /// Open in Codex releases the pending interaction at once: the user decides in Codex's own prompt.

@@ -25,6 +25,10 @@ _Avoid_: Terminal app, window
 A Claude Code session started in Claude Desktop's Code tab, which the session registry lists with `entrypoint: "claude-desktop"`. It has no terminal host; Open reaches it through Claude Desktop's own link to its exact `local_` id. Its identity is the same as any Claude session's.
 _Avoid_: Claude app session, desktop Claude (for Codex desktop)
 
+**T3 Code session**:
+A Claude Code or Codex session T3 Code runs on this Mac, which Claude's session registry lists with `entrypoint: "t3-code"` and a Codex rollout names with `originator: "T3 Code"`. It has no terminal host; Open reaches its T3 Code thread through T3 Code's own link, also after its process has ended. Its identity is the same as any session's.
+_Avoid_: T3 thread (for the agent's session)
+
 **Multiplexer**:
 A program that runs terminal panes inside one client in a terminal tab: tmux, Zellij or herdr. A session in a multiplexer has two layers, its pane and the terminal host tab running the client.
 _Avoid_: Terminal host (for the multiplexer alone), session manager

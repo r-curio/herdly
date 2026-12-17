@@ -236,7 +236,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     @Published var pausedNotifications = PausedNotificationSettings.load(value: { UserDefaults.standard.string(forKey: $0) }) {
         didSet { pausedNotifications.save { key, value in UserDefaults.standard.set(value, forKey: key) } }
     }
-    @Published var taskID = ""
     /// Each approval's or question's delivery note after the user acted on it (D10); memory only.
     @Published var rowNotes = RowNotes()
     @Published var openingTask = false
@@ -259,6 +258,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
     @Published private(set) var claudeDesktopSessions: Set<AgentSessionIdentity> = []
     /// Visit and dwell state for Claude Desktop sessions (ADR 0016, #474).
     var claudeDesktop = ClaudeDesktopVisitState()
+    /// Which sessions T3 Code shows (ADR 0030).
+    @Published var t3Code = T3CodeState()
+    var t3CodeCheck = T3CodeCheck()
     /// Each Claude turn's prompt and last message from the latest scan of its root, for its result
     /// card (#341). Memory only, like Codex's completion previews; looked up by the exact turn.
     @Published private(set) var claudeTurnResults: [AgentTurnIdentity: ClaudeTurnResult] = [:]
@@ -1821,6 +1823,10 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
                         if desktop != claudeDesktopSessions.contains(identity) {
                             if desktop { claudeDesktopSessions.insert(identity) } else { claudeDesktopSessions.remove(identity) }
                         }
+                        let inT3Code = session.host == .t3Code
+                        if inT3Code != t3Code.claudeSessions.contains(identity) {
+                            if inT3Code { t3Code.claudeSessions.insert(identity) } else { t3Code.claudeSessions.remove(identity) }
+                        }
                     }
                 }
             }
@@ -1839,7 +1845,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
             if case .known(let snapshot) = ghosttyFocusState { inGhostty = GhosttyMatch.sessions(in: snapshot, among: cliCandidates) }
             let liveness = SessionLiveness(desktopRunning: !desktopAdapter.runningInstallations().isEmpty,
                                            cliProcessRunning: result.5, cliSessionsInGhostty: inGhostty,
-                                           sessionEnds: scan.sessionEnds)
+                                           sessionEnds: scan.sessionEnds, t3CodeRunning: Self.isT3CodeRunning)
             let discovered = SessionDiscovery.running(candidates, liveness: liveness)
             let discoveredCLI = Set(discovered.filter { $0.source == .cli }.map(\.session))
             if endedSessions != scan.endedSessions { endedSessions = scan.endedSessions }
@@ -1849,7 +1855,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
             cliLivenessRead = true
             // What only another scan can see change (#306); `hookScanNeeds` adds what the app holds.
             var scanned = HookScanNeeds()
-            scanned.codexMayRun = liveness.desktopRunning || liveness.cliProcessRunning || result.13
+            scanned.codexMayRun = liveness.desktopRunning || liveness.t3CodeRunning || liveness.cliProcessRunning || result.13
             // A fresh rollout candidate or a running subagent counts as a live session.
             scanned.sessionsLive = !candidates.isEmpty || !codexSubagents.isEmpty
             scanned.sourceUnwatchedOrUnreadable = claudeObservationScans.contains { !$0.available }
@@ -1880,6 +1886,11 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
                                                                               desktopEvents: desktopEvents),
                                   claude: claudeObservationScans.compactMap(\.latestSessionStartAt).max())
             }
+            let discoveredInT3Code = candidates.filter(\.inT3Code).map(\.session)
+            // Kept once proved: a rollout's originator never changes, and an older result outlives the
+            // hook records its session was read from.
+            let t3CodexSessions = t3Code.codexSessions.union(scan.t3CodeOriginatedSessions).union(discoveredInT3Code)
+            if t3Code.codexSessions != t3CodexSessions { t3Code.codexSessions = t3CodexSessions }
             applyDesktopReadState(readState, desktopThreads: scan.desktopOriginatedSessions)
             for request in unverified where ApprovalReceipts.existing(for: request.id, in: events) != nil {
                 _ = ApprovalStore.publish(ApprovalDecisionRecord(requestID: request.id, decision: .noDecision,
@@ -2089,6 +2100,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
         checkRex()
         checkHerdrApp()
         checkClaudeDesktopVisits()
+        checkT3Code()
         checkScheduledTabHosts()
         checkOpenAvailability()
         // App identity only: no window contents, task titles, or accessibility queries.
@@ -2973,16 +2985,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSWindowDelegate, Observ
             claudeConnected: claude.checked ? claude.roots.contains { $0.status == .connected } : nil,
             claudeVersion: claudeRoot?.capabilities.version,
             ghosttyEnabled: ghosttyEnabled)
-    }
-    func openTestTask() {
-        guard !openingTask else { return }
-        openingTask = true
-        let id = taskID
-        Task { @MainActor in
-            _ = await desktopAdapter.open(taskID: id)
-            openingTask = false
-            // Navigation never calls dismissTest or writes the saved completion flag.
-        }
     }
     /// Acknowledges desktop completions the Codex desktop app itself no longer flags as unread.
     /// Only ever removes items; a missing or unparsable file changes nothing.

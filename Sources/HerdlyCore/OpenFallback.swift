@@ -52,6 +52,13 @@ public enum OpenUnavailableReason: Error, Equatable, Hashable, Sendable {
     case claudeDesktopSessionNotFound
     /// Claude Desktop was running but macOS did not activate it. Click-time only.
     case claudeDesktopNotRaised
+    /// A T3 Code session's app is not running (ADR 0030). Herdly never launches it.
+    case t3CodeNotRunning
+    /// Open raised T3 Code but could not verify a jump to the session's thread. The note shows on the
+    /// card, as Claude Desktop's does.
+    case t3CodeSessionNotFound
+    /// T3 Code was running but macOS did not activate it. Click-time only.
+    case t3CodeNotRaised
 
     /// The one line that replaces Open on a card, and the click's message.
     public var cardLine: String {
@@ -64,6 +71,9 @@ public enum OpenUnavailableReason: Error, Equatable, Hashable, Sendable {
         case .claudeDesktopNotRunning: "Claude Desktop isn't running."
         case .claudeDesktopSessionNotFound: "Herdly couldn't find this session in Claude Desktop, so it brought Claude Desktop forward."
         case .claudeDesktopNotRaised: "Herdly couldn't bring Claude Desktop forward."
+        case .t3CodeNotRunning: "T3 Code isn't running."
+        case .t3CodeSessionNotFound: "Herdly couldn't find this session in T3 Code, so it brought T3 Code forward."
+        case .t3CodeNotRaised: "Herdly couldn't bring T3 Code forward."
         }
     }
 }

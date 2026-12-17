@@ -9,8 +9,11 @@ public struct DiscoveredTurn: Equatable, Sendable {
     /// The rollout timestamp of the `task_started` event, or of the earliest line seen for the
     /// turn when its start lies beyond the bytes read.
     public let startedAt: String
+    /// The rollout names T3 Code as originator, so T3 Code, not the Codex desktop app, runs it.
+    public let inT3Code: Bool
 
-    public init(session: UUID, source: AttentionSource, turn: UUID, startedAt: String) {
+    public init(session: UUID, source: AttentionSource, turn: UUID, startedAt: String, inT3Code: Bool = false) {
+        self.inT3Code = inT3Code
         self.session = session
         self.source = source
         self.turn = turn
@@ -28,8 +31,12 @@ public struct SessionLiveness: Equatable, Sendable {
     public var cliSessionsInGhostty: Set<UUID>
     /// Latest SessionEnd hook time per session, from the events directory.
     public var sessionEnds: [UUID: Double]
+    /// T3 Code is running (`NSWorkspace`).
+    public var t3CodeRunning: Bool
 
-    public init(desktopRunning: Bool, cliProcessRunning: Bool, cliSessionsInGhostty: Set<UUID>, sessionEnds: [UUID: Double]) {
+    public init(desktopRunning: Bool, cliProcessRunning: Bool, cliSessionsInGhostty: Set<UUID>, sessionEnds: [UUID: Double],
+                t3CodeRunning: Bool = false) {
+        self.t3CodeRunning = t3CodeRunning
         self.desktopRunning = desktopRunning
         self.cliProcessRunning = cliProcessRunning
         self.cliSessionsInGhostty = cliSessionsInGhostty
@@ -317,7 +324,7 @@ public enum SessionDiscovery {
     }
 
     /// The candidates that may be shown as working. A rollout alone never proves a session is
-    /// alive: a desktop turn needs the desktop app running; a CLI turn needs its tab on screen or,
+    /// alive: a desktop turn needs the desktop app running, or T3 Code when T3 Code runs it; a CLI turn needs its tab on screen or,
     /// failing that, any Codex CLI process; and a SessionEnd hook recorded after the turn started
     /// rules the session out whatever else is running. Nothing here becomes a completion, request,
     /// or question: those still need their own evidence.
@@ -327,7 +334,7 @@ public enum SessionDiscovery {
             if let ended = liveness.sessionEnds[candidate.session], ended >= startedAt { return nil }
             switch candidate.source {
             case .desktop:
-                guard liveness.desktopRunning else { return nil }
+                guard candidate.inT3Code ? liveness.t3CodeRunning : liveness.desktopRunning else { return nil }
             case .cli:
                 guard liveness.cliSessionsInGhostty.contains(candidate.session) || liveness.cliProcessRunning else { return nil }
             }
@@ -377,7 +384,10 @@ public enum SessionDiscovery {
               let session = (meta["id"] as? String).flatMap(UUID.init(uuidString:)),
               let source = (meta["source"] as? String).flatMap({ sources[$0] }) else { return nil }
         let events = lines.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        return openTurn(in: events).map { DiscoveredTurn(session: session, source: source, turn: $0.turn, startedAt: $0.startedAt) }
+        let inT3Code = meta["originator"] as? String == T3Code.codexOriginator
+        return openTurn(in: events).map {
+            DiscoveredTurn(session: session, source: source, turn: $0.turn, startedAt: $0.startedAt, inT3Code: inT3Code)
+        }
     }
 
     /// The open turn among decoded rollout lines, by the rule `open(meta:lines:)` documents; shared
