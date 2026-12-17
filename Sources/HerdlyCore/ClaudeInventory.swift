@@ -45,17 +45,23 @@ public enum ClaudeInventoryLifecycle: Equatable, Sendable {
 }
 
 /// The app a Claude session runs in, from the session registry's `entrypoint` (#471). Claude Desktop
-/// starts Claude Code itself, with no terminal, and registers `claude-desktop`; every other value, and
-/// a source without the field, is a terminal session.
+/// starts Claude Code itself, with no terminal, and registers `claude-desktop`; T3 Code does the same
+/// and registers `t3-code` (ADR 0030). Every other value, and a source without the field, is a terminal
+/// session.
 public enum ClaudeSessionHost: Equatable, Hashable, Sendable {
     case terminal
     case claudeDesktop
+    case t3Code
 
     /// The registry's `entrypoint` value Claude Desktop writes.
     public static let claudeDesktopEntrypoint = "claude-desktop"
 
     public init(entrypoint: Any?) {
-        self = entrypoint as? String == Self.claudeDesktopEntrypoint ? .claudeDesktop : .terminal
+        switch entrypoint as? String {
+        case Self.claudeDesktopEntrypoint: self = .claudeDesktop
+        case T3Code.claudeEntrypoint: self = .t3Code
+        default: self = .terminal
+        }
     }
 }
 

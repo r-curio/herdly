@@ -2412,7 +2412,8 @@ struct Notch: View {
                     // "since this command started" appear together, at the quiet moment itself.
                     TimelineView(QuietSchedule(changes: [item.quietAt].compactMap { $0 }, every: 30)) { context in
                         let time = QuietSchedule.now(context.date)
-                        let details = RunningRowDetails.make(running, host: model.lastSeenHost(for: item.session), now: time)
+                        let details = RunningRowDetails.make(running, host: model.lastSeenHost(for: item.session),
+                                                             inT3Code: model.isT3CodeSession(item.session), now: time)
                         VStack(alignment: .leading, spacing: 6) {
                             if let now = details.now {
                                 runningLine("now", now.text, tone: now.isUnknown ? NotchStyle.dim : NotchStyle.ink)

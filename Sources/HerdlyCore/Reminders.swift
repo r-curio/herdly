@@ -69,6 +69,9 @@ public struct ReminderScan: Sendable {
     /// Sessions whose rollout header names the desktop app as originator (`desktopOriginator`). Only
     /// these threads carry the desktop app's unread flag, so only they can be read-acknowledged (#284).
     public var desktopOriginatedSessions: Set<UUID> = []
+    /// Sessions whose rollout header names T3 Code as originator (ADR 0030): shown in T3 Code, not in the
+    /// Codex desktop app, though the header's `source` is the desktop's.
+    public var t3CodeOriginatedSessions: Set<UUID> = []
     /// Sessions whose rollout header positively reads `source: "exec"` (a headless `codex exec` run,
     /// #409). The global hook fires inside `codex exec` too, but such a run has no tab or thread to
     /// return to, so none of its hook evidence becomes attention: the scan drops its requests,
@@ -722,6 +725,7 @@ public enum ReminderReader {
                 guard let meta = read.header, meta.id == session else { continue }
                 let desktopOriginated = meta.originator == desktopOriginator
                 if desktopOriginated { result.desktopOriginatedSessions.insert(session) }
+                if meta.originator == T3Code.codexOriginator { result.t3CodeOriginatedSessions.insert(session) }
                 // Loaded by the daemon and not the desktop's: a terminal session on the daemon.
                 let provedByDaemonNow = !desktopOriginated && daemonThreads.contains(session)
                 if provedByDaemonNow { result.daemonProvedCLISessions.insert(session) }

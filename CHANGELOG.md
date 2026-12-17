@@ -2,6 +2,10 @@
 
 What changed for people using Herdly, newest version first. Each version's section is also the release notes that Herdly shows before it updates.
 
+## Unreleased
+
+- **T3 Code:** Claude Code and Codex sessions running in T3 Code open their exact thread, and a finished result clears once you have read it there.
+
 ## 0.1.0 (2026-12-14)
 
 The first public release. Herdly needs macOS 14 or later and a Mac with Apple silicon.

@@ -244,6 +244,14 @@ Claude Code sessions in Claude Desktop's Code tab arrive through the same Claude
 
 Automated: `ClaudeDesktopTests`: registry host from `entrypoint`, the index join, malformed files and ids, two ids for one session, the two-level layout without symlinks, `lastFocusedAt`, the link, the plan's cases, verification, and the result lines. Live: the probe in the evidence; Open in the built app is checked separately.
 
+## T3 Code: Open and read marker
+
+Claude Code and Codex sessions T3 Code runs arrive through the same hooks, with no terminal ([evidence](evidence/t3-code-sessions.md), [ADR 0030](adr/0030-open-t3-code-sessions-through-its-own-link.md)). Pure rules and the state reader are in `T3Code.swift`; HerdlyApp's `Companion+T3Code.swift` opens and acknowledges.
+
+- **Recognition:** `entrypoint: "t3-code"` in Claude's registry, or `originator: "T3 Code"` in a Codex rollout's header. An ended Claude session counts while complete inventories list it nowhere and T3 Code's state names its thread.
+- **Open:** checked before herdr and every terminal route. A Claude session held by another app, held twice, or in an incomplete registry is unavailable. Otherwise `T3CodeStore` gives the thread and `t3code://threads/<environment>/<thread>` goes to the running T3 Code, verified by that thread's `openedAt`. An unverified jump raises T3 Code with the card's note.
+- **Acknowledgment:** `checkT3Code` runs every two seconds while T3 Code runs and a result it might show is queued. `T3CodeReadAcknowledgment` clears a result when the thread's latest run completed and `lastVisitedAt` has reached that completion.
+
 ## tmux: pane binding, two-layer Open and typed input (#241)
 
 Built (#241); tmux's switch and card are shown since its acceptance run (#246, 2026-10-25, [evidence](evidence/tmux-acceptance.md)). Pure rules are in `Tmux.swift`, `TmuxTargeting.swift`, `TmuxInput.swift`, `MultiplexerHostTab.swift` and the shared `TerminalTabBinding.swift`, `TerminalTypedInput.swift` and `TerminalQuestionKeys.swift`; HerdlyApp's `TmuxRunner.swift` runs the binary and `Companion+Tmux.swift` schedules it. tmux is contacted only while its switch and a terminal are on (`TerminalHostSwitches.mayContact`).
